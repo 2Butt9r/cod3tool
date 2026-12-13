@@ -1,0 +1,60 @@
+// swift-tools-version:5.9
+// Cod3Tool SPM manifest.
+//
+// This package contains the *portable* core:
+//   - Cod3ToolCore: pure Swift (no UIKit / SwiftUI). Builds and tests on Linux
+//     (CI) and macOS. Contains the signaling/pairing/relay protocol and the
+//     WebSocket networking clients.
+//   - Cod3ToolSSH: NIOSSH-based SSH client bridged over the relay WebSocket
+//     via EmbeddedChannel, plus a custom SFTP v3 implementation. Depends on
+//     swift-nio-ssh and swift-nio.
+//
+// The iPhone app (`Cod3ToolApp`) is a separate XcodeGen project in
+// `Cod3ToolApp/` that consumes this local package plus the third-party SPM
+// dependencies (SwiftTerm). SPM cannot build an iOS `@main` app bundle, so
+// the app target deliberately lives outside this package.
+//
+// Testing:
+//   - Cod3ToolCoreTests: runs on Linux (no AppKit/UIKit) and macOS in CI.
+//   - Cod3ToolSSHTests: SFTP protocol framing/encoding tests (pure, no network).
+
+import PackageDescription
+
+let package = Package(
+    name: "Cod3Tool",
+    platforms: [
+        .iOS(.v17),
+        .macOS(.v14)
+    ],
+    products: [
+        .library(name: "Cod3ToolCore", targets: ["Cod3ToolCore"]),
+        .library(name: "Cod3ToolSSH", targets: ["Cod3ToolSSH"])
+    ],
+    dependencies: [
+        .package(url: "https://github.com/apple/swift-nio-ssh.git", from: "1.0.0"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.60.0")
+    ],
+    targets: [
+        .target(
+            name: "Cod3ToolCore",
+            dependencies: []
+        ),
+        .target(
+            name: "Cod3ToolSSH",
+            dependencies: [
+                "Cod3ToolCore",
+                .product(name: "NIOSSH", package: "swift-nio-ssh"),
+                .product(name: "NIOCore", package: "swift-nio")
+            ]
+        ),
+        .testTarget(
+            name: "Cod3ToolCoreTests",
+            dependencies: ["Cod3ToolCore"]
+        ),
+        .testTarget(
+            name: "Cod3ToolSSHTests",
+            dependencies: ["Cod3ToolSSH"]
+        )
+    ]
+)
+

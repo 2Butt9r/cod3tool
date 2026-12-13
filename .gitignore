@@ -1,0 +1,58 @@
+# ============================================================
+# Cod3Tool — .gitignore
+# Covers iOS (Swift/Xcode), Windows desktop agent (.NET), and
+# the Go signaling server. Secrets are NEVER committed.
+# ============================================================
+
+# ---------- Xcode / Swift (Cod3Tool) ----------
+# The .xcodeproj is generated in CI by XcodeGen (see Cod3Tool/project.yml);
+# do not commit the generated project.
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+build/
+Build/
+*.ipa
+*.dSYM
+*.dSYM.zip
+.swiftpm/
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+# SPM: Package.resolved IS committed (reproducible builds); ignore checkouts
+# .build/
+
+# ---------- .NET / C# (Cod3ToolAgent) ----------
+bin/
+obj/
+publish/
+*.user
+*.suo
+.vs/
+
+# ---------- Go (Cod3ToolSignaling) ----------
+# build artifacts
+/Cod3ToolSignaling/signaling
+*.test
+*.out
+vendor/
+
+# ---------- Secrets (NEVER commit) ----------
+*.pem
+*.key
+*.p12
+*.pfx
+*.ppk
+id_rsa
+id_ed25519
+id_ecdsa
+.env
+.env.*
+config.local.*
+secrets/
+*.secret
+
+# ---------- OS / misc ----------
+.DS_Store
+Thumbs.db
+desktop.ini
