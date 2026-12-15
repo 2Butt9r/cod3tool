@@ -230,3 +230,4 @@
 - workspace root 以 `WorkspaceStore` 依 host 持久化（lastRoot + 最近 8 個）；每次連線都顯示資料夾 picker（startPath = lastRoot ?? "/"），換地方回主畫面重新連線再選；picker 只列子目錄、無「..」（SFTP 根即 agent 的 jail）。
 - `SessionScreen.onDisappear` 呼叫 `vm.disconnect()`，防止 pop 返回時 SSH 堆疊洩漏；「斷開連線」按鈕先 `vm.disconnect()` 再 `onDisconnect()`（`HostsViewModel` 清 relay + connectedHost 並 pop）。
 - 無本機 Swift 工具鏈，編譯與測試以 CI（ios.yml）為準。
+- spm.yml 的 `ubuntu-latest` 已漂移到 26.04，`swift-actions/setup-swift@v2` 不支援（2026-12-15 16:15 UTC 首次失敗，與本次程式碼無關）；已改 pin `ubuntu-24.04`，留待下一個 push 時段（1 小時規則）隨下一筆 commit 一起 push。
