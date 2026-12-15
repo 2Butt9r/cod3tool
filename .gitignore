@@ -61,3 +61,13 @@ desktop.ini
 _archive/
 logs/
 *.bak
+
+# ---------- Agent working files (local only, never commit) ----------
+/docs/
+.clinerules
+/scripts/
+/spike-sandbox/
+/_diag/
+_tmp*
+tmp_*
+empty.txt

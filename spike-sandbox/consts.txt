@@ -1,9 +1,0 @@
-﻿<member name="F:ApacheMinaSSHD.NET.Wrapper.AMNetSshAlgorithms.HostKeyAlgorithms.Rsa">
-<member name="F:ApacheMinaSSHD.NET.Wrapper.AMNetSshAlgorithms.HostKeyAlgorithms.Dsa">
-<member name="F:ApacheMinaSSHD.NET.Wrapper.AMNetSshAlgorithms.HostKeyAlgorithms.Ecdsa">
-<member name="F:ApacheMinaSSHD.NET.Wrapper.AMNetSshAlgorithms.HostKeyAlgorithms.Ed25519">
-<member name="F:ApacheMinaSSHD.NET.Wrapper.AMNetSshAuthenticationMethods.Password">
-<member name="F:ApacheMinaSSHD.NET.Wrapper.AMNetSshAuthenticationMethods.PublicKey">
-<member name="F:ApacheMinaSSHD.NET.Wrapper.AMNetSshAuthenticationMethods.KeyboardInteractive">
-<member name="F:ApacheMinaSSHD.NET.Wrapper.AMNetSshAuthenticationMethods.Gssapi">
-<member name="F:ApacheMinaSSHD.NET.Wrapper.AMNetSshAuthenticationMethods.HostBased">

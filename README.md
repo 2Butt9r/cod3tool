@@ -1,74 +1,72 @@
-# Cod3Tool
+<div align="center">
+  <h1>Cod3Tool</h1>
+  <p>在 iPhone 上遠端編輯電腦檔案、跑 Terminal 的觸控優先工具</p>
+</div>
 
-## Project layout (reorganized 2026-12-15)
+<br><br>
 
-- Cod3Tool/ iPhone app (SwiftUI), Cod3ToolAgent/ Windows agent (C#/.NET), Cod3ToolSignaling/ signaling+relay server (Go)
-- docs/ specs and progress: rules.md, todo.md, DECISIONS.md, BLOCKED.md, MUSE-NOTES.md
-- scripts/loop.ps1 local agent loop, start with: .\scripts\loop.ps1
-- logs/loop.log loop output
-- Tests/ iOS app tests (project.yml references ../Tests, do not move), spike-sandbox/ spike test root (path hardcoded in Spike code, do not move)
-- _archive/ old reference clones and backups; agent must ignore it
+## ✨ 功能特色
 
----
+- 像 VS Code 一樣的檔案總管：打開、編輯電腦上的檔案
+- 內建 Terminal，可以直接在手機上跑指令
+- Markdown / HTML / 圖片預覽器
+- 為觸控設計的自訂鍵盤，含程式常用符號與工具列
+- Git / GitHub 整合：登入後可 push、pull、看 Actions
+- Easy Setup：手機掃 QR Code 或輸入 6 位配對碼即可連線，不用設定 IP、不用開 port、不用 VPN
 
-# 卡住的那一步 + loop 優化
+> ⚠️ 注意：Cod3Tool 還在開發中，尚未正式發布。目前功能仍在逐項完成與驗證，介面與流程都可能再調整。
 
-## 卡住的是哪一步
+<br><br>
 
-`todo.md` 第一個未勾項目：「電腦端服務：本機檔案服務、Terminal / PTY 服務、Git 服務」。
+## 🚀 快速開始
 
-它卡住不是模型笨，是這一項本身有問題：檔案和 Terminal 在 Spike 5 就做完了
-（SFTP root jail + shell/exec），只剩「Git 服務」範圍沒定。模型每輪都重新想
-「要不要另做一套服務」，想不出結論就一直思考。
+1. 在 Windows 電腦安裝並開啟 Cod3Tool 電腦端
+2. 在 iPhone 開啟 Cod3Tool，掃描電腦端顯示的 QR Code（或輸入 6 位配對碼）
+3. 在電腦上按下「允許」完成第一次配對
+4. 選擇要開啟的資料夾，開始編輯
 
-## 我幫你完成的方式
+之後連線只要點一下已配對的電腦，不用再按確認。
 
-定案寫進 `DECISIONS.md` §16，`todo.md` 該項已勾掉：
+<br><br>
 
-- 不另做 RPC、不開新 port、不用 Windows OpenSSH。
-- 檔案 = SFTP subsystem，Terminal = shell/PTY channel，
-  Git = SSH exec channel 跑電腦上的 `git` CLI。
-- Phase 1 只驗證 exec 能跑 `git --version`（併入 Phase 1 驗收項），
-  Git UI 全部留 Phase 7。
+## 🪟 電腦端安裝（Windows）
 
-把這包裡的 `todo.md`、`DECISIONS.md` 蓋回專案根目錄，loop 下一輪就會直接做
-「iPhone 配對流程」，不會再卡這一項。
+1. **SmartScreen**：雙擊 `Cod3ToolAgent.exe` 後若出現「Windows 已保護您的電腦」，點「**更多資訊**」→「**仍要執行**」。
+2. **防火牆**：第一次啟動彈出防火牆提示時，勾選「私人網路」並按「**允許存取**」。
 
-## loop.ps1 v2 改了什麼
+電腦端只主動向外連線、不需要手動設定路由器或 port 轉發。
 
-1. **不再把整份 rules.md 複製成 .clinerules**。v1 每輪先塞 370 行 rules +
-   DECISIONS + todo 給 27B 本地模型，context 光前言就吃掉一大半，剩下思考空間
-   不夠就空轉。改用這包附的精簡版 `.clinerules`（約 1.7 KB），細節要查再 grep。
-2. **直接把該做的那一項貼給模型**，不用它自己找第一個未勾項目。
-3. **每輪 20 分鐘硬逾時**，只思考不動手的 session 直接砍掉。
-4. **同一項失敗 2 輪就停**並寫 `BLOCKED.md`，不再無限重試同一項。
-5. 每輪輸出存 `logs\round-N.log`，並印 `git diff --stat`，看得出有沒有真的改東西。
+<br><br>
 
-## Cline / Ollama 設定建議
+## 📱 系統需求
 
-- Context Window 設 **32768** 就好（VRAM 夠、且 `ollama ps` 顯示 100% GPU 才考慮 65536；
-  太大會 offload 到 CPU，思考變超慢）。
-- 開 **Use Compact Prompt**（Cline 設定 → Features），本地模型專用精簡 system prompt。
-- Request Timeout 拉到 300000 ms 以上，避免長 prefill 被切斷。
-- 模型保持載入：不要讓 Ollama 每輪冷啟動載入 27B。
+<table>
+  <thead>
+    <tr>
+      <th></th>
+      <th>需求</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>手機端</td>
+      <td>iPhone（iOS 17+）</td>
+    </tr>
+    <tr>
+      <td>電腦端</td>
+      <td>Windows（macOS 支援規劃中）</td>
+    </tr>
+  </tbody>
+</table>
 
-## 使用方式
+<br><br>
 
-把 `loop.ps1`、`.clinerules`、`todo.md`、`DECISIONS.md` 放進專案根目錄
-（`C:\Users\User\Desktop\cod3tool`），在該資料夾開 PowerShell：
+## 🔒 連線安全
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\loop.ps1
-```
+手機與電腦之間的檔案與 Terminal 流量都經過 SSH 加密，中繼伺服器只看得到密文，看不到你的檔案內容、密碼或金鑰。
 
-可選參數：`-TimeoutMinutes 15`、`-MaxRounds 20`。
+<br><br>
 
-## 順便一起做的（2026-12-14 第二批）
+## ⚠️ 免責聲明
 
-- `rules.md` 裡過時的 Citadel 說法改成已定案的 swift-nio-ssh，模型不會再去試 Citadel。
-- Phase 1 後面幾個大項目拆成一輪做得完的小項：配對流程 1/3–3/3、主畫面 1/2–2/2、
-  PairingService 1/2–2/2，每項寫明檔案與驗證方式。
-- `DECISIONS.md` §17 補信令協定契約表，手機端照表實作、不用自己發明訊息格式。
-- §18 SmartScreen 安裝步驟 + 版本檢查預設，todo 已加對應項目。
-- §19 TLS 名稱規格先備好（DuckDNS/自有網域 + DNS-01），等你提供名稱 Agent 再實作；
-  這項沒放進 todo 勾選清單，不會卡 loop。
+本專案仍在開發階段，僅供學習與研究使用。請只連線到你自己信任的電腦，開發者不對任何使用後果負責。

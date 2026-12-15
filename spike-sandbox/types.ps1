@@ -1,2 +1,0 @@
-$asm = [System.Reflection.Assembly]::LoadFile('C:\Users\User\.nuget\packages\apacheminasshd.net.wrapper\1.0.0.9\lib\net10.0\org.apache.sshd.core.dll')
-$asm.GetExportedTypes() | Where-Object { $_.FullName -match 'ProcessShellFactory|ServerBuilder|SshServer|SftpSubsystemFactory|SimpleHostKeyProvider|PublicKeyAuthenticator|AbstractVirtualFileSystemFactory|FileSystemFactoryFactory' } | ForEach-Object { $_.FullName } | Sort-Object
