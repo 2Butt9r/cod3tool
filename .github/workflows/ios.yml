@@ -1,0 +1,45 @@
+name: ios
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'Cod3Tool/**'
+      - 'Tests/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: Cod3Tool
+        run: xcodegen generate
+      - name: Build for testing (unsigned)
+        working-directory: Cod3Tool
+        run: xcodebuild build-for-testing -project Cod3Tool.xcodeproj -scheme Cod3ToolApp -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO -derivedDataPath DerivedData
+      - name: Package unsigned IPA
+        working-directory: Cod3Tool
+        run: |
+          APP=$(find DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          mkdir -p payload-ipa/Payload
+          cp -R "$APP" payload-ipa/Payload/
+          cd payload-ipa && zip -qr ../Cod3Tool-unsigned.ipa Payload && cd ..
+      - name: Verify IPA structure
+        working-directory: Cod3Tool
+        run: |
+          unzip -l Cod3Tool-unsigned.ipa | grep -E 'Payload/.*\.app/'
+          unzip -l Cod3Tool-unsigned.ipa | grep 'Payload/.*\.app/Info.plist'
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cod3Tool-unsigned
+          path: Cod3Tool/Cod3Tool-unsigned.ipa

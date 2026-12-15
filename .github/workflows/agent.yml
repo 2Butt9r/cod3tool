@@ -1,0 +1,24 @@
+name: agent
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'Cod3ToolAgent/**'
+      - '.github/workflows/agent.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: agent-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0'
+      - name: Build
+        run: dotnet build Cod3ToolAgent/Spike/TestSshServer.csproj -c Release

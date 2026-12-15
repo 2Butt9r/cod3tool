@@ -28,6 +28,7 @@ public actor ConnectionManager {
     private let phoneId: String
     private var signaling: SignalingClient?
     private var pairingContinuation: CheckedContinuation<WireMessage.Payload?, Never>?
+    private var pairingFailed = false
 
     public init(signalingURL: URL, phoneId: String) {
         self.signalingURL = signalingURL
@@ -38,17 +39,12 @@ public actor ConnectionManager {
     public func pair(code: String, timeout: TimeInterval = 15) async -> PairingResult {
         let client = SignalingClient(url: signalingURL)
         self.signaling = client
+        pairingFailed = false
 
-        client.onEvent = { [weak self] event in
-            guard let self else { return }
-            Task {
-                if case .message(let msg) = event, msg.type == .pairingResponse {
-                    self.pairingContinuation?.resume(returning: msg.payload)
-                    self.pairingContinuation = nil
-                }
-            }
+        await client.onEvent = { [weak self] event in
+            Task { await self?.handleEvent(event) }
         }
-        client.connect()
+        await client.connect()
 
         do {
             try await client.send(WireMessage(
@@ -57,7 +53,7 @@ public actor ConnectionManager {
                 payload: .pairingRequest(PairingRequest(phoneId: phoneId, code: code))
             ))
         } catch {
-            client.close()
+            await client.close()
             self.signaling = nil
             return PairingResult(ok: false, reason: error.localizedDescription)
         }
@@ -76,7 +72,7 @@ public actor ConnectionManager {
             return first
         }
 
-        client.close()
+        await client.close()
         self.signaling = nil
 
         guard let payload else {
@@ -91,7 +87,33 @@ public actor ConnectionManager {
 
     private func awaitPairingResponse() async -> WireMessage.Payload? {
         await withCheckedContinuation { (c: CheckedContinuation<WireMessage.Payload?, Never>) in
-            self.pairingContinuation = c
+            Task { await self.setPairingContinuation(c) }
+        }
+    }
+
+    /// Store the continuation for the in-flight pairing response.
+    private func setPairingContinuation(_ c: CheckedContinuation<WireMessage.Payload?, Never>) {
+        if pairingFailed {
+            c.resume(returning: nil)
+            return
+        }
+        pairingContinuation = c
+    }
+
+    /// Forward a pairing response to the waiting continuation.
+    private func handleEvent(_ event: SignalingEvent) {
+        switch event {
+        case .message(let msg) where msg.type == .pairingResponse:
+            pairingContinuation?.resume(returning: msg.payload)
+            pairingContinuation = nil
+        case .failed, .closed:
+            // The connection died before the response: unblock the waiter
+            // instead of letting it hang until the timeout.
+            pairingFailed = true
+            pairingContinuation?.resume(returning: nil)
+            pairingContinuation = nil
+        default:
+            break
         }
     }
 }

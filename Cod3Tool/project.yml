@@ -1,0 +1,123 @@
+# XcodeGen project spec for the Cod3Tool iPhone app.
+#
+# The generated Cod3Tool.xcodeproj is NOT committed (see .gitignore);
+# CI runs `xcodegen generate` on a macOS runner (see DECISIONS.md §7).
+#
+# Sources layout (rules.md §3.3):
+#   App/          — @main SwiftUI entry
+#   Features/     — UI features (may import SwiftUI/UIKit)
+#   Core/         — portable logic (NO SwiftUI/UIKit imports, rules.md §3.4)
+#   Platform/     — Keychain, Settings
+#   Resources/    — assets
+#
+# The portable SPM package (Cod3ToolCore / Cod3ToolSSH) lives in this same
+# directory (Package.swift) and is referenced as a local package (`path: .`).
+
+name: Cod3Tool
+
+options:
+  bundleIdPrefix: com.butt9r
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: 1
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+packages:
+  # Local SPM package defined by Package.swift in this directory.
+  Cod3Tool:
+    path: .
+  # Terminal emulator (DECISIONS.md §4). SwiftTerm provides the terminal
+  # emulator only; SSH is handled by Cod3ToolSSH (swift-nio-ssh).
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    from: "2.0.0"
+
+targets:
+  Cod3ToolApp:
+    type: application
+    platform: [iOS]
+    sources:
+      - path: App
+        excludes: ["**/.gitkeep"]
+      - path: Features
+        excludes: ["**/.gitkeep"]
+      - path: Core
+        excludes: ["**/.gitkeep"]
+      - path: Platform
+        excludes: ["**/.gitkeep"]
+      - path: Resources
+        excludes: ["**/.gitkeep"]
+    dependencies:
+      - package: Cod3Tool
+        product: Cod3ToolCore
+      - package: Cod3Tool
+        product: Cod3ToolSSH
+      - package: SwiftTerm
+        product: SwiftTerm
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.butt9r.cod3tool
+        PRODUCT_NAME: Cod3ToolApp
+        GENERATE_INFOPLIST_FILE: YES
+        # iPhone only (TARGETED_DEVICE_FAMILY 1 = iPhone).
+        TARGETED_DEVICE_FAMILY: 1
+        INFOPLIST_KEY_CFBundleDisplayName: Cod3Tool
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait | UIInterfaceOrientationLandscapeLeft | UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UIRequiresFullScreen: "NO"
+        # Camera is used to scan the pairing QR code (todo: iPhone 配對流程 2/3).
+        NSCameraUsageDescription: "Cod3Tool 需要相機權限來掃描配對 QR 碼。"
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "-"
+
+  Cod3ToolAppTests:
+    type: bundle.unit-test
+    platform: [iOS]
+    sources:
+      - ../Tests/Cod3ToolAppTests
+    dependencies:
+      - target: Cod3ToolApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.butt9r.cod3tool.tests
+        PRODUCT_NAME: Cod3ToolAppTests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Cod3ToolApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Cod3ToolApp"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+  Cod3ToolAppUITests:
+    type: bundle.ui-testing
+    platform: [iOS]
+    sources:
+      - ../Tests/Cod3ToolAppUITests
+    dependencies:
+      - target: Cod3ToolApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.butt9r.cod3tool.uitests
+        PRODUCT_NAME: Cod3ToolAppUITests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Cod3ToolApp
+
+schemes:
+  Cod3ToolApp:
+    build:
+      targets:
+        Cod3ToolApp: default
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - Cod3ToolAppTests
+        - Cod3ToolAppUITests
+    profile:
+      config: Release

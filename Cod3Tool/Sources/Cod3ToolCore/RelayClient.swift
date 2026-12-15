@@ -29,14 +29,23 @@ public actor RelayClient {
         self.session = session
     }
 
+    /// Set the event handler (actor-isolated assignment for callers).
+    public func setOnEvent(_ handler: (@Sendable (RelayEvent) -> Void)?) {
+        onEvent = handler
+    }
+
     public func connect() {
         guard task == nil else { return }
         let t = session.webSocketTask(with: url)
         self.task = t
         t.run()
-        t.send { [weak self] error in
+        // Initial ping confirms the connection; a successful send is what we
+        // surface as .opened (URLSessionWebSocketTask has no open callback).
+        t.send(.ping) { [weak self] error in
             if let error {
                 Task { await self?.onEvent(.failed(error)) }
+            } else {
+                Task { await self?.onEvent(.opened) }
             }
         }
         receiveLoop()
@@ -71,6 +80,11 @@ public actor RelayClient {
     public func close(code: URLSessionWebSocketTask.CloseCode = .normalClosure, reason: String? = nil) {
         task?.cancel(with: code, reason: reason)
         teardown()
+    }
+
+    /// True while the relay socket is open (or still connecting).
+    public var isConnected: Bool {
+        task != nil
     }
 
     private func teardown() {

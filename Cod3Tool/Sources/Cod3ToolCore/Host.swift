@@ -5,7 +5,7 @@
 
 import Foundation
 
-public struct Host: Codable, Sendable, Equatable, Identifiable {
+public struct Host: Codable, Sendable, Equatable, Hashable, Identifiable {
     public let id: String            // the computer's persistent deviceId
     public var name: String
     public var os: String

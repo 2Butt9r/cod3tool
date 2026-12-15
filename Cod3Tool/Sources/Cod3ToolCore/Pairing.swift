@@ -5,12 +5,13 @@
 // The QR payload is a short, self-describing string so the phone can parse it
 // without any prior state:
 //
-//     cod3tool://pair?code=123456&relay=wss://host:18443
+//     cod3tool://pair?code=123456&host=<signaling host>
 //
-// `code` is the 6-digit code shown on the tray; `relay` is the signaling
-// server's WSS base URL (the same host the phone uses for signaling). The
-// phone opens a signaling connection, sends `pairingRequest{code}`, and the
-// server matches it against the agent that registered that code.
+// `code` is the 6-digit code shown on the tray; `host` is the signaling host
+// (DECISIONS.md §17, emitted by the desktop agent). The phone always connects
+// to the fixed public signaling endpoint (`Cod3ToolEndpoint.signalingBaseURL`),
+// sends `pairingRequest{code}`, and the server matches it against the agent
+// that registered that code.
 
 import Foundation
 
@@ -39,36 +40,90 @@ public enum Pairing {
         return Data(bytes).base64URLEncodedString()
     }
 
-    /// Build the QR payload string for a given code and relay base URL.
-    public static func qrPayload(code: String, relayBaseURL: URL) -> String {
+    /// A parsed Cod3Tool pairing QR code.
+    ///
+    /// The QR encodes `cod3tool://pair?code=<6位碼>&host=<...>` (DECISIONS.md
+    /// §17, emitted by the desktop agent in `MainForm.cs`). The phone only
+    /// needs the `code` to pair — it always connects to the fixed public
+    /// signaling endpoint (`Cod3ToolEndpoint.signalingBaseURL`). The `host`
+    /// field is kept for informational / future host-key verification.
+    public struct PairingInfo: Equatable, Sendable {
+        /// The 6-digit pairing code.
+        public let code: String
+        /// The `host` (or legacy `relay`) query value, if present.
+        public let host: String?
+
+        public init(code: String, host: String? = nil) {
+            self.code = code
+            self.host = host
+        }
+    }
+
+    /// Build the QR payload string for a given code and host.
+    ///
+    /// Format (DECISIONS.md §17, agent `MainForm.cs`):
+    /// `cod3tool://pair?code=<6位碼>&host=<signaling host>`
+    public static func qrPayload(code: String, host: String) -> String {
         var comps = URLComponents()
         comps.scheme = "cod3tool"
         comps.host = "pair"
         comps.queryItems = [
             URLQueryItem(name: "code", value: code),
-            URLQueryItem(name: "relay", value: relayBaseURL.absoluteString)
+            URLQueryItem(name: "host", value: host)
         ]
         return comps.url!.absoluteString
     }
 
-    /// Parse a QR payload back into (code, relayBaseURL).
-    public static func parseQRPayload(_ string: String) -> (code: String, relayBaseURL: URL)? {
+    /// Parse a QR payload back into a `PairingInfo`.
+    ///
+    /// Accepts the current `host=` field and the legacy `relay=` field.
+    /// Returns `nil` for a wrong scheme/host or a missing/empty `code`.
+    public static func parseQRPayload(_ string: String) -> PairingInfo? {
         guard let url = URL(string: string),
               url.scheme == "cod3tool",
               url.host == "pair",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
         else { return nil }
         var code: String?
-        var relay: URL?
+        var host: String?
         for item in items {
             switch item.name {
             case "code": code = item.value
-            case "relay": relay = item.value.flatMap(URL.init(string:))
+            case "host": host = item.value
+            case "relay": if host == nil { host = item.value }  // legacy field
             default: break
             }
         }
-        guard let code, let relay else { return nil }
-        return (code, relay)
+        guard let code, !code.isEmpty else { return nil }
+        return PairingInfo(code: code, host: host)
+    }
+
+    /// Returns `true` if `code` is a valid 6-digit pairing code.
+    public static func isValidCode(_ code: String) -> Bool {
+        code.count == 6 && code.allSatisfy(\.isNumber)
+    }
+
+    /// Map a pairing result to the Chinese copy shown on the pairing screen.
+    ///
+    /// The signaling server sends English `reason` strings (see
+    /// `Cod3ToolSignaling/cmd/server/main.go`); this maps them to the Chinese
+    /// messages required by the pairing screen (DECISIONS.md §17).
+    public static func chineseReason(for result: PairingResult) -> String {
+        if result.ok { return "配對成功" }
+        switch result.reason {
+        case "rejected":
+            return "電腦端已拒絕配對，請在電腦上重新允許"
+        case "code not found or expired":
+            return "配對碼不存在或已過期，請重新掃碼或輸入"
+        case "too many attempts":
+            return "嘗試次數過多，請在電腦端重新產生配對碼"
+        case "pairing timed out":
+            return "等待配對結果逾時，請重試"
+        case .some(let reason):
+            return "配對失敗：\(reason)"
+        case nil:
+            return "配對失敗，請重試"
+        }
     }
 }
 

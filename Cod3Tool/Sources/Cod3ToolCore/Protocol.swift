@@ -21,14 +21,22 @@ public enum MessageKind: String, Codable, CaseIterable, Sendable {
     case pairingResponse  // server -> phone: pairing result + token
     case pairingCode      // agent -> server: register a pending pairing code
     case pairingStatus    // server -> agent: a phone requested my code
+    case pairingDecision  // agent -> server: user approved / rejected
 
     // Lifecycle / status
     case register         // agent -> server: announce this computer is online
     case registerAck      // server -> agent: registered
     case status           // server -> phone: computer online/offline
+    case computers        // server -> phone: roster of paired computers
     case heartbeat        // agent -> server: keepalive
     case heartbeatAck     // server -> agent
     case disconnect       // either -> server: intentional close
+
+    // Phone lifecycle / unbind
+    case phoneHello       // phone -> server: first msg, establish phone id
+    case unbind           // phone -> server: remove a pairing
+    case unbindAck        // server -> phone: unbind result
+    case unbindNotification // server -> agent: a phone unbound
 
     // Relay
     case relayReady       // server -> both: your peer connected, channel open
@@ -58,16 +66,24 @@ public struct WireMessage: Codable, Sendable, Equatable {
         case pairingResponse(PairingResponse)
         case pairingCode(PairingCode)
         case pairingStatus(PairingStatus)
+        case pairingDecision(PairingDecision)
         case register(Register)
         case registerAck(RegisterAck)
         case status(Status)
+        case computers(ComputersPayload)
         case error(ErrorPayload)
+        case phoneHello(PhoneHello)
+        case unbind(Unbind)
+        case unbindAck(UnbindAck)
+        case unbindNotification(UnbindNotification)
 
         // MARK: - Coding
 
         private enum CodingKeys: String, CodingKey {
             case pairingRequest, pairingResponse, pairingCode, pairingStatus
-            case register, registerAck, status, error
+            case pairingDecision
+            case register, registerAck, status, computers, error
+            case phoneHello, unbind, unbindAck, unbindNotification
         }
 
         public init(from decoder: Decoder) throws {
@@ -80,14 +96,26 @@ public struct WireMessage: Codable, Sendable, Equatable {
                 self = .pairingCode(v)
             } else if let v = try c.decodeIfPresent(PairingStatus.self, forKey: .pairingStatus) {
                 self = .pairingStatus(v)
+            } else if let v = try c.decodeIfPresent(PairingDecision.self, forKey: .pairingDecision) {
+                self = .pairingDecision(v)
             } else if let v = try c.decodeIfPresent(Register.self, forKey: .register) {
                 self = .register(v)
             } else if let v = try c.decodeIfPresent(RegisterAck.self, forKey: .registerAck) {
                 self = .registerAck(v)
             } else if let v = try c.decodeIfPresent(Status.self, forKey: .status) {
                 self = .status(v)
+            } else if let v = try c.decodeIfPresent(ComputersPayload.self, forKey: .computers) {
+                self = .computers(v)
             } else if let v = try c.decodeIfPresent(ErrorPayload.self, forKey: .error) {
                 self = .error(v)
+            } else if let v = try c.decodeIfPresent(PhoneHello.self, forKey: .phoneHello) {
+                self = .phoneHello(v)
+            } else if let v = try c.decodeIfPresent(Unbind.self, forKey: .unbind) {
+                self = .unbind(v)
+            } else if let v = try c.decodeIfPresent(UnbindAck.self, forKey: .unbindAck) {
+                self = .unbindAck(v)
+            } else if let v = try c.decodeIfPresent(UnbindNotification.self, forKey: .unbindNotification) {
+                self = .unbindNotification(v)
             } else {
                 self = .none
             }
@@ -102,10 +130,16 @@ public struct WireMessage: Codable, Sendable, Equatable {
             case .pairingResponse(let v): try c.encode(v, forKey: .pairingResponse)
             case .pairingCode(let v): try c.encode(v, forKey: .pairingCode)
             case .pairingStatus(let v): try c.encode(v, forKey: .pairingStatus)
+            case .pairingDecision(let v): try c.encode(v, forKey: .pairingDecision)
             case .register(let v): try c.encode(v, forKey: .register)
             case .registerAck(let v): try c.encode(v, forKey: .registerAck)
             case .status(let v): try c.encode(v, forKey: .status)
+            case .computers(let v): try c.encode(v, forKey: .computers)
             case .error(let v): try c.encode(v, forKey: .error)
+            case .phoneHello(let v): try c.encode(v, forKey: .phoneHello)
+            case .unbind(let v): try c.encode(v, forKey: .unbind)
+            case .unbindAck(let v): try c.encode(v, forKey: .unbindAck)
+            case .unbindNotification(let v): try c.encode(v, forKey: .unbindNotification)
             }
         }
     }
@@ -166,10 +200,29 @@ public struct PairingStatus: Codable, Sendable, Equatable {
     public let code: String
     public let phoneId: String
     public let action: Action
+    /// Present on approved: the relay token issued for this pairing.
+    public let pairingToken: String?
     public enum Action: String, Codable, Sendable {
         case requested  // a phone asked to pair
         case approved   // pairing succeeded, relay token issued
         case rejected   // pairing failed / expired
+    }
+    public init(code: String, phoneId: String, action: Action, pairingToken: String? = nil) {
+        self.code = code
+        self.phoneId = phoneId
+        self.action = action
+        self.pairingToken = pairingToken
+    }
+}
+
+/// agent -> server: the user's allow/reject choice for a pending pairing.
+public struct PairingDecision: Codable, Sendable, Equatable {
+    public let code: String
+    public let phoneId: String
+    public let action: Action
+    public enum Action: String, Codable, Sendable {
+        case approved
+        case rejected
     }
     public init(code: String, phoneId: String, action: Action) {
         self.code = code
@@ -183,10 +236,14 @@ public struct Register: Codable, Sendable, Equatable {
     public let name: String
     public let os: String
     public let version: String
-    public init(name: String, os: String, version: String) {
+    /// The agent's SSH host public key (OpenSSH format, e.g.
+    /// "ssh-ed25519 AAAA... agent"). Public key only — never a private key.
+    public let hostKey: String?
+    public init(name: String, os: String, version: String, hostKey: String? = nil) {
         self.name = name
         self.os = os
         self.version = version
+        self.hostKey = hostKey
     }
 }
 
@@ -208,6 +265,26 @@ public struct Status: Codable, Sendable, Equatable {
     }
 }
 
+/// server -> phone: the roster of computers the phone can see.
+public struct ComputersPayload: Codable, Sendable, Equatable {
+    public let computers: [ComputerInfo]
+    public init(computers: [ComputerInfo]) {
+        self.computers = computers
+    }
+}
+
+/// One entry in the computer roster.
+public struct ComputerInfo: Codable, Sendable, Equatable {
+    public let deviceId: String
+    public let name: String
+    public let online: Bool
+    public init(deviceId: String, name: String, online: Bool) {
+        self.deviceId = deviceId
+        self.name = name
+        self.online = online
+    }
+}
+
 /// Error payload.
 public struct ErrorPayload: Codable, Sendable, Equatable {
     public let code: Int
@@ -215,6 +292,45 @@ public struct ErrorPayload: Codable, Sendable, Equatable {
     public init(code: Int, message: String) {
         self.code = code
         self.message = message
+    }
+}
+
+/// phone -> server: first message on the phone's signaling socket;
+/// establishes the phone id so the server can answer with the per-phone roster.
+public struct PhoneHello: Codable, Sendable, Equatable {
+    public let phoneId: String
+    public init(phoneId: String) { self.phoneId = phoneId }
+}
+
+/// phone -> server: remove the pairing between this phone and the given computer.
+public struct Unbind: Codable, Sendable, Equatable {
+    public let phoneId: String
+    public let computerDeviceId: String
+    public init(phoneId: String, computerDeviceId: String) {
+        self.phoneId = phoneId
+        self.computerDeviceId = computerDeviceId
+    }
+}
+
+/// server -> phone: result of an unbind attempt.
+public struct UnbindAck: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let computerDeviceId: String?
+    public let reason: String?
+    public init(ok: Bool, computerDeviceId: String? = nil, reason: String? = nil) {
+        self.ok = ok
+        self.computerDeviceId = computerDeviceId
+        self.reason = reason
+    }
+}
+
+/// server -> agent: a phone removed its pairing with this computer.
+public struct UnbindNotification: Codable, Sendable, Equatable {
+    public let phoneId: String
+    public let computerDeviceId: String
+    public init(phoneId: String, computerDeviceId: String) {
+        self.phoneId = phoneId
+        self.computerDeviceId = computerDeviceId
     }
 }
 

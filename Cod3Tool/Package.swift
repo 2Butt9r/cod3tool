@@ -28,7 +28,8 @@ let package = Package(
     ],
     products: [
         .library(name: "Cod3ToolCore", targets: ["Cod3ToolCore"]),
-        .library(name: "Cod3ToolSSH", targets: ["Cod3ToolSSH"])
+        .library(name: "Cod3ToolSSH", targets: ["Cod3ToolSSH"]),
+        .executable(name: "SpikeRunner", targets: ["SpikeRunner"])
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-nio-ssh.git", from: "1.0.0"),
@@ -45,6 +46,13 @@ let package = Package(
                 "Cod3ToolCore",
                 .product(name: "NIOSSH", package: "swift-nio-ssh"),
                 .product(name: "NIOCore", package: "swift-nio")
+            ]
+        ),
+        .executableTarget(
+            name: "SpikeRunner",
+            dependencies: [
+                "Cod3ToolCore",
+                "Cod3ToolSSH"
             ]
         ),
         .testTarget(

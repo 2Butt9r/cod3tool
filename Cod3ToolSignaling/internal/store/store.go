@@ -24,6 +24,10 @@ type Device struct {
 	Name     string    `json:"name"`
 	OS       string    `json:"os"`
 	Version  string    `json:"version"`
+	// HostKey is the agent's SSH host PUBLIC key (OpenSSH format). Public
+	// key only — the backend never stores private keys, passwords, or file
+	// contents.
+	HostKey  string    `json:"hostKey,omitempty"`
 	Online   bool      `json:"online"`
 	LastSeen time.Time `json:"lastSeen"`
 }
@@ -47,29 +51,77 @@ type PairingToken struct {
 
 // Store is the thread-safe state container.
 type Store struct {
-	mu        sync.Mutex
-	devices   map[string]*Device
-	codes     map[string]*PairingCode // code -> pending pairing code
-	tokens    map[string]*PairingToken // token -> pairing token
-	tokenByPA map[string]*PairingToken // phoneID|agentID -> token
-	path      string
+	mu            sync.Mutex
+	devices       map[string]*Device
+	codes         map[string]*PairingCode // code -> pending pairing code
+	tokens        map[string]*PairingToken // token -> pairing token
+	tokenByPA     map[string]*PairingToken // phoneID|agentID -> token
+	phonePairings map[string][]string      // phoneID -> agentIDs (per-phone roster)
+	path          string
 }
 
 // New creates a store, loading persisted devices from path (if it exists).
 func New(path string) (*Store, error) {
 	s := &Store{
-		devices:   map[string]*Device{},
-		codes:     map[string]*PairingCode{},
-		tokens:    map[string]*PairingToken{},
-		tokenByPA: map[string]*PairingToken{},
-		path:      path,
+		devices:       map[string]*Device{},
+		codes:         map[string]*PairingCode{},
+		tokens:        map[string]*PairingToken{},
+		tokenByPA:     map[string]*PairingToken{},
+		phonePairings: map[string][]string{},
+		path:          path,
 	}
 	if path != "" {
 		if err := s.load(); err != nil {
 			return nil, err
 		}
+		if err := s.loadPairings(); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
+}
+
+// pairingsPath is the sibling file that persists the per-phone rosters.
+func (s *Store) pairingsPath() string { return s.path + ".pairings.json" }
+
+// loadPairings reads the persisted per-phone rosters.
+func (s *Store) loadPairings() error {
+	data, err := os.ReadFile(s.pairingsPath())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var pairs map[string][]string
+	if err := json.Unmarshal(data, &pairs); err != nil {
+		return fmt.Errorf("parse phone pairings: %w", err)
+	}
+	for phoneID, agentIDs := range pairs {
+		s.phonePairings[phoneID] = agentIDs
+	}
+	return nil
+}
+
+// savePairings persists the per-phone rosters atomically.
+func (s *Store) savePairings() error {
+	if s.path == "" {
+		return nil
+	}
+	data, err := json.MarshalIndent(s.phonePairings, "", "  ")
+	if err != nil {
+		return err
+	}
+	if dir := filepath.Dir(s.pairingsPath()); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	tmp := s.pairingsPath() + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.pairingsPath())
 }
 
 // load reads the device registry from disk.
@@ -136,6 +188,18 @@ func (s *Store) Register(id, name, os, version string) *Device {
 	d.Online = true
 	d.LastSeen = time.Now()
 	return d
+}
+
+// SetHostKey stores the agent's SSH host public key. Public key only.
+func (s *Store) SetHostKey(id, hostKey string) {
+	if hostKey == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if d, ok := s.devices[id]; ok {
+		d.HostKey = hostKey
+	}
 }
 
 // SetOnline marks a device online/offline and updates lastSeen.
@@ -230,6 +294,7 @@ func (s *Store) IssueToken(phoneID, agentID string, ttl time.Duration) string {
 	}
 	s.tokens[tok] = pt
 	s.tokenByPA[phoneID+"|"+agentID] = pt
+	s.addPairingLocked(phoneID, agentID)
 	return tok
 }
 
@@ -265,6 +330,80 @@ func (s *Store) RemoveToken(token string) {
 		delete(s.tokens, token)
 		delete(s.tokenByPA, pt.PhoneID+"|"+pt.AgentID)
 	}
+}
+
+// RemovePairing removes the pairing between a phone and a computer: deletes
+// the pairing token (if any) and the phone's roster entry. Returns true if a
+// roster entry existed.
+func (s *Store) RemovePairing(phoneID, agentID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if pt, ok := s.tokenByPA[phoneID+"|"+agentID]; ok {
+		delete(s.tokens, pt.Token)
+		delete(s.tokenByPA, phoneID+"|"+agentID)
+	}
+	ids := s.phonePairings[phoneID]
+	for i, id := range ids {
+		if id == agentID {
+			s.phonePairings[phoneID] = append(ids[:i:i], ids[i+1:]...)
+			if len(s.phonePairings[phoneID]) == 0 {
+				delete(s.phonePairings, phoneID)
+			}
+			_ = s.savePairings()
+			return true
+		}
+	}
+	return false
+}
+
+// ListPairingsForPhone returns the agentIDs paired with a phone (roster).
+func (s *Store) ListPairingsForPhone(phoneID string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ids := s.phonePairings[phoneID]
+	out := make([]string, len(ids))
+	copy(out, ids)
+	return out
+}
+
+// PhonesPairedWith returns the phoneIDs that have a given agent in their roster.
+func (s *Store) PhonesPairedWith(agentID string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for phoneID, ids := range s.phonePairings {
+		for _, id := range ids {
+			if id == agentID {
+				out = append(out, phoneID)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// PairingExists reports whether the phone has the agent in its roster.
+func (s *Store) PairingExists(phoneID, agentID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range s.phonePairings[phoneID] {
+		if id == agentID {
+			return true
+		}
+	}
+	return false
+}
+
+// addPairingLocked appends agentID to the phone's roster (idempotent).
+// Caller must hold s.mu.
+func (s *Store) addPairingLocked(phoneID, agentID string) {
+	for _, id := range s.phonePairings[phoneID] {
+		if id == agentID {
+			return
+		}
+	}
+	s.phonePairings[phoneID] = append(s.phonePairings[phoneID], agentID)
+	_ = s.savePairings()
 }
 
 // randomToken returns a base64url-encoded random string.

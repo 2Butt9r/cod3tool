@@ -4,7 +4,9 @@
 // on both iOS and Linux, so this compiles and tests on Linux CI.
 //
 // The client is an actor: all state (the socket, the receive loop) is
-// isolated, and callers `await` `send` / observe `onMessage`.
+// isolated, and callers `await` `send` / observe `onEvent`.
+//
+// All user-facing errors are in Chinese (繁體中文) per rules.md.
 
 import Foundation
 
@@ -13,7 +15,7 @@ public enum SignalingEvent: Sendable {
     case opened
     case message(WireMessage)
     case closed(code: Int, reason: String?)
-    case failed(Error)
+    case failed(SignalingError)
 }
 
 /// A signaling WebSocket connection.
@@ -31,15 +33,28 @@ public actor SignalingClient {
         self.session = session
     }
 
+    /// Set the event handler (actor-isolated assignment for callers).
+    public func setOnEvent(_ handler: (@Sendable (SignalingEvent) -> Void)?) {
+        onEvent = handler
+    }
+
     /// Open the connection and start the receive loop.
     public func connect() {
         guard task == nil else { return }
         let t = session.webSocketTask(with: url)
         self.task = t
         t.run()
-        t.send { [weak self] error in
+        // Initial ping confirms the connection is usable; success surfaces
+        // as .opened, failure as .failed (URLSessionWebSocketTask has no
+        // open callback).
+        t.send(.ping) { [weak self] error in
             if let error {
-                Task { await self?.onEvent(.failed(error)) }
+                let sigErr = SignalingError.connectionFailed(
+                    Self.chineseDescription(for: error)
+                )
+                Task { await self?.onEvent(.failed(sigErr)) }
+            } else {
+                Task { await self?.onEvent(.opened) }
             }
         }
         receiveLoop()
@@ -55,13 +70,21 @@ public actor SignalingClient {
                 case .success(.data(let data)):
                     if let msg = try? WireMessage.decode(data) {
                         await self.onEvent(.message(msg))
+                    } else {
+                        await self.onEvent(.failed(
+                            .messageDecodeFailed("伺服器送來的訊息格式不正確")))
                     }
                 case .success(.string(let s)):
                     if let msg = try? WireMessage.decode(Data(s.utf8)) {
                         await self.onEvent(.message(msg))
+                    } else {
+                        await self.onEvent(.failed(
+                            .messageDecodeFailed("伺服器送來的訊息格式不正確")))
                     }
                 case .failure(let error):
-                    await self.onEvent(.failed(error))
+                    let sigErr = SignalingError.disconnected(
+                        Self.chineseDescription(for: error))
+                    await self.onEvent(.failed(sigErr))
                     await self.teardown()
                 }
                 await self.receiveLoop()
@@ -73,7 +96,11 @@ public actor SignalingClient {
     public func send(_ message: WireMessage) async throws {
         guard let task else { throw SignalingError.notConnected }
         let data = try message.encode()
-        try await task.send(.data(data))
+        do {
+            try await task.send(.data(data))
+        } catch {
+            throw SignalingError.sendFailed(Self.chineseDescription(for: error))
+        }
     }
 
     /// Close the connection cleanly.
@@ -87,8 +114,87 @@ public actor SignalingClient {
         task = nil
         receiving = false
     }
+
+    // MARK: - Chinese error mapping
+
+    /// Map a low-level error to a user-facing Chinese description.
+    static func chineseDescription(for error: Error) -> String {
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .notConnectedToInternet:
+                return "網路連線已中斷，請檢查 Wi-Fi 或行動網路是否有連上"
+            case .networkConnectionLost:
+                return "網路連線中斷，請檢查網路後重試"
+            case .timedOut:
+                return "連線逾時，請檢查網路或稍後重試"
+            case .cannotFindHost:
+                return "找不到伺服器，請檢查網路連線"
+            case .cannotConnectToHost:
+                return "無法連線到伺服器，請確認電腦端有沒有在跑"
+            case .resourceUnavailable:
+                return "伺服器暫時無法連線，請稍後重試"
+            case .tlsConnectError:
+                return "安全連線失敗，請檢查網路或稍後重試"
+            default:
+                return "連線失敗（錯誤碼 \(urlError.code.rawValue)），請檢查網路後重試"
+            }
+        }
+        return "發生未知錯誤，請稍後重試"
+    }
 }
 
-public enum SignalingError: Error, Equatable {
-    case notConnected
+/// Signaling connection errors with user-facing Chinese messages.
+public struct SignalingError: Error, Equatable, Sendable {
+    public let kind: Kind
+    public let detail: String
+
+    public enum Kind: Equatable, Sendable {
+        case notConnected
+        case connectionFailed
+        case disconnected
+        case messageDecodeFailed
+        case sendFailed
+        case serverError
+    }
+
+    public init(kind: Kind, detail: String = "") {
+        self.kind = kind
+        self.detail = detail
+    }
+
+    // Convenience constructors
+    public static let notConnected = SignalingError(kind: .notConnected, detail: "尚未連線到伺服器")
+    public static func connectionFailed(_ detail: String) -> SignalingError {
+        SignalingError(kind: .connectionFailed, detail: detail)
+    }
+    public static func disconnected(_ detail: String) -> SignalingError {
+        SignalingError(kind: .disconnected, detail: detail)
+    }
+    public static func messageDecodeFailed(_ detail: String) -> SignalingError {
+        SignalingError(kind: .messageDecodeFailed, detail: detail)
+    }
+    public static func sendFailed(_ detail: String) -> SignalingError {
+        SignalingError(kind: .sendFailed, detail: detail)
+    }
+    public static func serverError(_ detail: String) -> SignalingError {
+        SignalingError(kind: .serverError, detail: detail)
+    }
+
+    /// User-facing Chinese message.
+    public var localizedDescription: String {
+        switch kind {
+        case .notConnected:
+            return "尚未連線到伺服器，請先連線再試"
+        case .connectionFailed:
+            return "連線失敗：\(detail)"
+        case .disconnected:
+            return "連線已中斷：\(detail)"
+        case .messageDecodeFailed:
+            return "訊息解析失敗：\(detail)"
+        case .sendFailed:
+            return "傳送訊息失敗：\(detail)"
+        case .serverError:
+            return "伺服器錯誤：\(detail)"
+        }
+    }
 }

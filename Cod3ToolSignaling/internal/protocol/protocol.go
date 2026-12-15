@@ -32,10 +32,17 @@ const (
 	KindPairingStatus   MessageKind = "pairingStatus"   // server -> agent: a phone requested my code / final result
 	KindPairingDecision MessageKind = "pairingDecision" // agent -> server: user approved / rejected
 
+	// Phone roster / unbind
+	KindPhoneHello         MessageKind = "phoneHello"           // phone -> server: first msg, establish phone id
+	KindUnbind             MessageKind = "unbind"               // phone -> server: remove a pairing
+	KindUnbindAck          MessageKind = "unbindAck"            // server -> phone: unbind result
+	KindUnbindNotification MessageKind = "unbindNotification"   // server -> agent: a phone unbound
+
 	// Lifecycle / status
 	KindRegister     MessageKind = "register"     // agent -> server: announce this computer
 	KindRegisterAck  MessageKind = "registerAck"  // server -> agent: registered
 	KindStatus       MessageKind = "status"       // server -> phone: computer online/offline
+	KindComputers    MessageKind = "computers"    // server -> phone: roster of paired computers
 	KindHeartbeat    MessageKind = "heartbeat"    // agent -> server: keepalive
 	KindHeartbeatAck MessageKind = "heartbeatAck" // server -> agent
 	KindDisconnect   MessageKind = "disconnect"   // either -> server: intentional close
@@ -63,9 +70,14 @@ type Payload struct {
 	PairingCode     *PairingCode     `json:"pairingCode,omitempty"`
 	PairingStatus   *PairingStatus   `json:"pairingStatus,omitempty"`
 	PairingDecision *PairingDecision `json:"pairingDecision,omitempty"`
+	PhoneHello      *PhoneHello      `json:"phoneHello,omitempty"`
+	Unbind          *Unbind          `json:"unbind,omitempty"`
+	UnbindAck       *UnbindAck       `json:"unbindAck,omitempty"`
+	UnbindNotification *UnbindNotification `json:"unbindNotification,omitempty"`
 	Register        *Register        `json:"register,omitempty"`
 	RegisterAck     *RegisterAck     `json:"registerAck,omitempty"`
 	Status          *Status          `json:"status,omitempty"`
+	Computers       *ComputersPayload `json:"computers,omitempty"`
 	Error           *ErrorPayload    `json:"error,omitempty"`
 }
 
@@ -110,11 +122,43 @@ type PairingDecision struct {
 	Action  string `json:"action"` // approved | rejected
 }
 
+// PhoneHello: phone -> server. First message on a phone's signaling socket;
+// establishes the phone id so the server can answer with the per-phone roster.
+type PhoneHello struct {
+	PhoneID string `json:"phoneId"`
+}
+
+// Unbind: phone -> server. Remove the pairing between this phone and the
+// given computer (token deleted, agent notified).
+type Unbind struct {
+	PhoneID          string `json:"phoneId"`
+	ComputerDeviceID string `json:"computerDeviceId"`
+}
+
+// UnbindAck: server -> phone. Result of an unbind attempt.
+type UnbindAck struct {
+	OK               bool   `json:"ok"`
+	ComputerDeviceID string `json:"computerDeviceId,omitempty"`
+	Reason           string `json:"reason,omitempty"`
+}
+
+// UnbindNotification: server -> agent. A phone removed its pairing with this
+// computer; the agent should drop the phone from its local device list.
+type UnbindNotification struct {
+	PhoneID          string `json:"phoneId"`
+	ComputerDeviceID string `json:"computerDeviceId"`
+}
+
 // Register: agent -> server.
 type Register struct {
 	Name    string `json:"name"`
 	OS      string `json:"os"`
 	Version string `json:"version"`
+	// HostKey is the agent's SSH host public key (OpenSSH format, e.g.
+	// "ssh-ed25519 AAAA... agent"). The backend stores it so a phone can
+	// verify it is pairing with the same computer whose key it saw in the QR
+	// code. It is a PUBLIC key only — never a private key.
+	HostKey string `json:"hostKey,omitempty"`
 }
 
 // RegisterAck: server -> agent.
@@ -127,6 +171,20 @@ type Status struct {
 	ComputerDeviceID string `json:"computerDeviceId"`
 	Online           bool   `json:"online"`
 	Name             string `json:"name,omitempty"`
+}
+
+// ComputersPayload: server -> phone. The roster of computers the phone can
+// see (all registered agents). Sent when a phone connects and whenever the
+// roster changes.
+type ComputersPayload struct {
+	Computers []ComputerInfo `json:"computers"`
+}
+
+// ComputerInfo is one entry in the roster.
+type ComputerInfo struct {
+	DeviceID string `json:"deviceId"`
+	Name     string `json:"name"`
+	Online   bool   `json:"online"`
 }
 
 // ErrorPayload: server -> client.

@@ -1,0 +1,108 @@
+﻿        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.RemoteAddress">
+            <summary>Gets the remote client address.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.SessionId">
+            <summary>Gets the unique session identifier assigned by the wrapper.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.SessionCipher">
+            <summary>Gets the negotiated session cipher when available.</summary>
+-----
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.SessionId">
+            <summary>Gets the unique session identifier assigned by the wrapper.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.SessionCipher">
+            <summary>Gets the negotiated session cipher when available.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.KeyAlgorithmId">
+            <summary>Gets the SSH algorithm identifier (e.g., "ssh-rsa", "ssh-ed25519") when available.</summary>
+-----
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.SessionCipher">
+            <summary>Gets the negotiated session cipher when available.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.KeyAlgorithmId">
+            <summary>Gets the SSH algorithm identifier (e.g., "ssh-rsa", "ssh-ed25519") when available.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.KeyAlgorithm">
+            <summary>Gets the key algorithm name (e.g., "RSA", "ECDSA") when available.</summary>
+-----
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.KeyAlgorithmId">
+            <summary>Gets the SSH algorithm identifier (e.g., "ssh-rsa", "ssh-ed25519") when available.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.KeyAlgorithm">
+            <summary>Gets the key algorithm name (e.g., "RSA", "ECDSA") when available.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.KeySize">
+            <summary>Gets the key size in bits when available.</summary>
+-----
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.KeyAlgorithm">
+            <summary>Gets the key algorithm name (e.g., "RSA", "ECDSA") when available.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.KeySize">
+            <summary>Gets the key size in bits when available.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientSoftwareIdentifier">
+            <summary>Gets the client software version string (e.g., "SSH-2.0-OpenSSH_8.9p1").</summary>
+-----
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.KeySize">
+            <summary>Gets the key size in bits when available.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientSoftwareIdentifier">
+            <summary>Gets the client software version string (e.g., "SSH-2.0-OpenSSH_8.9p1").</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientHostKeyAlgorithm">
+            <summary>Gets the host key algorithm identifier from host-based auth (e.g., "ssh-rsa", "ssh-ed25519").</summary>
+-----
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientSoftwareIdentifier">
+            <summary>Gets the client software version string (e.g., "SSH-2.0-OpenSSH_8.9p1").</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientHostKeyAlgorithm">
+            <summary>Gets the host key algorithm identifier from host-based auth (e.g., "ssh-rsa", "ssh-ed25519").</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientHostKeyData">
+            <summary>Gets the raw host key data from host-based auth, or null if not available.</summary>
+-----
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientHostKeyAlgorithm">
+            <summary>Gets the host key algorithm identifier from host-based auth (e.g., "ssh-rsa", "ssh-ed25519").</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientHostKeyData">
+            <summary>Gets the raw host key data from host-based auth, or null if not available.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientCertificates">
+            <summary>Gets the X.509 certificate chain from host-based auth, or null if not provided.</summary>
+-----
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientHostKeyData">
+            <summary>Gets the raw host key data from host-based auth, or null if not available.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientCertificates">
+            <summary>Gets the X.509 certificate chain from host-based auth, or null if not provided.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientUsername">
+            <summary>Gets the username on the client machine for host-based auth.</summary>
+-----
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientCertificates">
+            <summary>Gets the X.509 certificate chain from host-based auth, or null if not provided.</summary>
+        </member>
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientUsername">
+            <summary>Gets the username on the client machine for host-based auth.</summary>
+        </member>
+        <member name="M:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.Disconnect">
+            <summary>Forces the session to disconnect immediately.</summary>
+-----
+        <member name="P:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.ClientUsername">
+            <summary>Gets the username on the client machine for host-based auth.</summary>
+        </member>
+        <member name="M:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.Disconnect">
+            <summary>Forces the session to disconnect immediately.</summary>
+        </member>
+        <member name="T:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSessionEvent">
+            <summary>
+-----
+        <member name="M:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSession.Disconnect">
+            <summary>Forces the session to disconnect immediately.</summary>
+        </member>
+        <member name="T:ApacheMinaSSHD.NET.Wrapper.Abstractions.Models.ISshSessionEvent">
+            <summary>
+            Provides metadata for SSH session lifecycle and negotiation events.
+            </summary>
+        </member>
+-----

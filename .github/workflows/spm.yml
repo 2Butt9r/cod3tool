@@ -1,0 +1,59 @@
+name: spm
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'Cod3Tool/Package.swift'
+      - 'Cod3Tool/Sources/**'
+      - 'Cod3Tool/Tests/**'
+      - '.github/workflows/spm.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: spm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: swift-actions/setup-swift@v2
+      - name: Resolve
+        working-directory: Cod3Tool
+        run: swift package resolve
+      - name: Build
+        working-directory: Cod3Tool
+        run: swift build
+      - name: Test
+        working-directory: Cod3Tool
+        run: swift test
+
+  spike1-ssh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: swift-actions/setup-swift@v2
+      - name: Install OpenSSH server
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openssh-server
+      - name: Generate spike keys and start sshd
+        run: |
+          mkdir -p /tmp/cod3tool-spike /run/sshd
+          ssh-keygen -t ed25519 -N '' -f /tmp/cod3tool-spike/user_ed25519
+          ssh-keygen -t ed25519 -N '' -f /tmp/cod3tool-spike/host_ed25519
+          mkdir -p /home/spikeuser && sudo chown -R $USER /home/spikeuser
+          echo "$USER:$(mkpasswd)" | sudo chpasswd 2>/dev/null || true
+          # allow key auth for current user on port 2222
+          mkdir -p ~/.ssh && cat /tmp/cod3tool-spike/user_ed25519.pub >> ~/.ssh/authorized_keys
+          printf 'Port 2222\nListenAddress 127.0.0.1\nHostKey /tmp/cod3tool-spike/host_ed25519\nPasswordAuthentication no\nPubkeyAuthentication yes\nAuthorizedKeysFile %s/.ssh/authorized_keys\nUsePAM no\n' "$HOME" > /tmp/sshd_spike.conf
+          /usr/sbin/sshd -f /tmp/sshd_spike.conf -E /tmp/sshd_spike.log
+          sleep 1
+          ssh -i /tmp/cod3tool-spike/user_ed25519 -o StrictHostKeyChecking=no -p 2222 $USER@127.0.0.1 'echo OPENSSH_SERVER_OK'
+      - name: Run SpikeRunner (Swift SSH client)
+        working-directory: Cod3Tool
+        run: |
+          swift build --product SpikeRunner
+          ./.build/debug/SpikeRunner --host 127.0.0.1 --port 2222 --user $USER --key /tmp/cod3tool-spike/user_ed25519 --command 'echo hello'

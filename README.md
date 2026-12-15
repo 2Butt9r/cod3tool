@@ -1,62 +1,74 @@
 # Cod3Tool
 
-在 iPhone 上，裝好「手機端」和「電腦端」、掃碼配對後就能直接連到自己的電腦：瀏覽與編輯遠端檔案、使用整合式 Terminal、Git / GitHub 整合，並附 Markdown / HTML / 圖片預覽。
+## Project layout (reorganized 2026-12-15)
 
-純 SwiftUI（iOS 17+，iPhone only），Easy Setup 為核心：電腦和手機都裝好、掃碼配對就能連，不用其他設定。
+- Cod3Tool/ iPhone app (SwiftUI), Cod3ToolAgent/ Windows agent (C#/.NET), Cod3ToolSignaling/ signaling+relay server (Go)
+- docs/ specs and progress: rules.md, todo.md, DECISIONS.md, BLOCKED.md, MUSE-NOTES.md
+- scripts/loop.ps1 local agent loop, start with: .\scripts\loop.ps1
+- logs/loop.log loop output
+- Tests/ iOS app tests (project.yml references ../Tests, do not move), spike-sandbox/ spike test root (path hardcoded in Spike code, do not move)
+- _archive/ old reference clones and backups; agent must ignore it
 
-## 產品組成（三個部分，缺一不可）
+---
 
-| 部分 | 目錄 | 說明 |
-|---|---|---|
-| 手機端（iPhone App） | `Cod3Tool/` | 純 SwiftUI，本文主要規範對象。iOS 17+、iPhone only。 |
-| 電腦端（Desktop Agent） | `Cod3ToolAgent/` | Windows 系統匣常駐程式（v1），C# / .NET。內含本機 SSH / SFTP server（只綁 localhost）。 |
-| 後端（信令 + 中繼） | `Cod3ToolSignaling/` | Go。部署在作者家裡的電腦上（不租 VPS），外網經 Taiwan FRP 穿透。 |
+# 卡住的那一步 + loop 優化
 
+## 卡住的是哪一步
+
+`todo.md` 第一個未勾項目：「電腦端服務：本機檔案服務、Terminal / PTY 服務、Git 服務」。
+
+它卡住不是模型笨，是這一項本身有問題：檔案和 Terminal 在 Spike 5 就做完了
+（SFTP root jail + shell/exec），只剩「Git 服務」範圍沒定。模型每輪都重新想
+「要不要另做一套服務」，想不出結論就一直思考。
+
+## 我幫你完成的方式
+
+定案寫進 `DECISIONS.md` §16，`todo.md` 該項已勾掉：
+
+- 不另做 RPC、不開新 port、不用 Windows OpenSSH。
+- 檔案 = SFTP subsystem，Terminal = shell/PTY channel，
+  Git = SSH exec channel 跑電腦上的 `git` CLI。
+- Phase 1 只驗證 exec 能跑 `git --version`（併入 Phase 1 驗收項），
+  Git UI 全部留 Phase 7。
+
+把這包裡的 `todo.md`、`DECISIONS.md` 蓋回專案根目錄，loop 下一輪就會直接做
+「iPhone 配對流程」，不會再卡這一項。
+
+## loop.ps1 v2 改了什麼
+
+1. **不再把整份 rules.md 複製成 .clinerules**。v1 每輪先塞 370 行 rules +
+   DECISIONS + todo 給 27B 本地模型，context 光前言就吃掉一大半，剩下思考空間
+   不夠就空轉。改用這包附的精簡版 `.clinerules`（約 1.7 KB），細節要查再 grep。
+2. **直接把該做的那一項貼給模型**，不用它自己找第一個未勾項目。
+3. **每輪 20 分鐘硬逾時**，只思考不動手的 session 直接砍掉。
+4. **同一項失敗 2 輪就停**並寫 `BLOCKED.md`，不再無限重試同一項。
+5. 每輪輸出存 `logs\round-N.log`，並印 `git diff --stat`，看得出有沒有真的改東西。
+
+## Cline / Ollama 設定建議
+
+- Context Window 設 **32768** 就好（VRAM 夠、且 `ollama ps` 顯示 100% GPU 才考慮 65536；
+  太大會 offload 到 CPU，思考變超慢）。
+- 開 **Use Compact Prompt**（Cline 設定 → Features），本地模型專用精簡 system prompt。
+- Request Timeout 拉到 300000 ms 以上，避免長 prefill 被切斷。
+- 模型保持載入：不要讓 Ollama 每輪冷啟動載入 27B。
+
+## 使用方式
+
+把 `loop.ps1`、`.clinerules`、`todo.md`、`DECISIONS.md` 放進專案根目錄
+（`C:\Users\User\Desktop\cod3tool`），在該資料夾開 PowerShell：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\loop.ps1
 ```
-iPhone App (手機端, SwiftUI)
-  │  WSS / HTTPS 經 Taiwan FRP（配對、狀態、信令 + 中繼轉發加密後的 SSH 資料）
-  ▼
-作者家裡電腦：信令 + 中繼伺服器
-  ▲  電腦端主動連出到中繼（不用開 port）
-  │
-使用者電腦端 (Windows 系統匣常駐程式, v1)
-  │  本機提供檔案 / Terminal / Git 服務（本機 SSH / SFTP server）
-  ▼
-使用者電腦的檔案系統
-```
 
-v1 全部走 Taiwan FRP 中繼，不做 P2P 直連。SSH 在通道內加密，中繼只轉發加密後的資料、看不到明文。
+可選參數：`-TimeoutMinutes 15`、`-MaxRounds 20`。
 
-## 各部分建置
+## 順便一起做的（2026-12-14 第二批）
 
-### 手機端（iOS）
-iOS 只能用 macOS + Xcode 編譯。本專案用 **XcodeGen** 在 CI 產生 `.xcodeproj`（`Cod3Tool/project.yml` 是來源），所以：
-
-- **本機（Windows）**：寫程式碼、跑 Core 邏輯測試（需 macOS 才能編 iOS）。
-- **CI（GitHub Actions macOS runner）**：`xcodegen generate` → `xcodebuild build-for-testing -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO` → 打包成 **unsigned IPA** artifact。
-- 使用者下載 unsigned IPA 後自行 Sideload；CI 不做簽署、不上 TestFlight、不上架。
-
-### 電腦端（Windows，C# / .NET 10）
-```
-cd Cod3ToolAgent
-dotnet build
-dotnet run
-```
-
-### 後端（信令 + 中繼，Go）
-```
-cd Cod3ToolSignaling
-go build ./...
-go run ./cmd/signaling
-```
-
-## 本機測試環境需求
-- **Windows 優先**：電腦端（.NET 10）與本機 SSH / SFTP server 在 Windows 本機建置、執行、測試。
-- **iOS 建置需 macOS CI**：Windows 本機無法編 iOS App，靠 GitHub Actions macOS runner 產 unsigned IPA。
-- **後端**：Go 工具鏈；本機可起信令 + 中繼並用測試 client 驗證 WSS / 配對 / Proxy Protocol v2。
-- **Taiwan FRP**：外網穿透由 Taiwan FRP 提供（frps 在 Taiwan FRP 端），家裡電腦主動連出。本 repo 不含真實密碼、金鑰與位址。
-
-## 文件
-- `rules.md`：工作守則（改動需經使用者同意）。
-- `todo.md`：任務清單，唯一進度來源。
-- `DECISIONS.md`：架構與選型決策紀錄。
+- `rules.md` 裡過時的 Citadel 說法改成已定案的 swift-nio-ssh，模型不會再去試 Citadel。
+- Phase 1 後面幾個大項目拆成一輪做得完的小項：配對流程 1/3–3/3、主畫面 1/2–2/2、
+  PairingService 1/2–2/2，每項寫明檔案與驗證方式。
+- `DECISIONS.md` §17 補信令協定契約表，手機端照表實作、不用自己發明訊息格式。
+- §18 SmartScreen 安裝步驟 + 版本檢查預設，todo 已加對應項目。
+- §19 TLS 名稱規格先備好（DuckDNS/自有網域 + DNS-01），等你提供名稱 Agent 再實作；
+  這項沒放進 todo 勾選清單，不會卡 loop。
