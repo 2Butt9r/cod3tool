@@ -69,6 +69,18 @@ public final class SSHSessionService: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// Open an exec channel that runs `command` on the remote (e.g.
+    /// `cod3search <query>`). stdout/stderr chunks are delivered to
+    /// `onData`; the remote exit status (or -1 if the channel closed
+    /// without one) is delivered to `onExit`. Returns the SSH channel id.
+    public func exec(
+        _ command: String,
+        onData: @escaping @Sendable (SSHChannelDataKind, Data) -> Void,
+        onExit: @escaping @Sendable (Int32) -> Void
+    ) async throws -> UInt32 {
+        try await adapter.exec(command, onData: onData, onExit: onExit)
+    }
+
     /// Close the SFTP channel, the SSH session, and the relay transport.
     public func close() async {
         await adapter.close()

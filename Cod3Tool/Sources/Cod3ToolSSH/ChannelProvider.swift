@@ -217,6 +217,61 @@ public final class SSHChannelProviderAdapter: SSHChannelProvider, @unchecked Sen
         }
     }
 
+    /// Open an exec session channel that runs `command` on the remote.
+    /// stdout/stderr chunks are delivered to `onData`; the remote exit status
+    /// (or -1 if the channel closed without one) is delivered to `onExit`.
+    /// Returns the SSH channel id.
+    public func exec(
+        _ command: String,
+        onData: @escaping @Sendable (SSHChannelDataKind, Data) -> Void,
+        onExit: @escaping @Sendable (Int32) -> Void
+    ) async throws -> UInt32 {
+        let channelId: UInt32 = try await executor.run {
+            guard let channel = self.channel else { throw AdapterError.notConnected }
+            guard !self.closed else { throw AdapterError.alreadyClosed }
+
+            let promise = channel.eventLoop.makePromise(of: UInt32.self)
+            let handler = ExecChannelHandler(command: command, onData: onData, onExit: onExit)
+
+            let sshPromise = channel.eventLoop.makePromise(of: Channel.self)
+            self.sshHandler(channel).createChannel(sshPromise) { childChannel, channelType in
+                guard channelType == .session else {
+                    return channel.eventLoop.makeFailedFuture(AdapterError.channelOpenFailed)
+                }
+                return childChannel.eventLoop.makeCompletedFuture {
+                    let sync = childChannel.pipeline.syncOperations
+                    try sync.addHandler(handler)
+                }
+            }
+            sshPromise.futureResult.assumeIsolatedUnsafeUnchecked().whenSuccess { childChannel in
+                let id = UInt32(childChannel.channelID)
+                self.channelsLock.lock()
+                self.channels[id] = OpenChannel(
+                    childChannel: childChannel,
+                    onData: onData,
+                    onExit: onExit
+                )
+                self.channelsLock.unlock()
+                promise.succeed(id)
+            }
+            sshPromise.futureResult.assumeIsolatedUnsafeUnchecked().whenFailure { error in
+                self.stateLock.lock()
+                let connectionError = self.firstError
+                self.stateLock.unlock()
+                promise.fail(connectionError ?? error)
+            }
+            return promise.futureResult.assumeIsolatedUnsafeUnchecked()
+        }
+        do {
+            return try await channelId.get()
+        } catch {
+            self.stateLock.lock()
+            let connectionError = self.firstError
+            self.stateLock.unlock()
+            throw connectionError ?? error
+        }
+    }
+
     /// Send raw bytes on an already-open channel.
     public func send(_ channel: UInt32, _ data: Data) async throws {
         self.channelsLock.lock()
@@ -472,6 +527,98 @@ private final class SubsystemChannelHandler: ChannelInboundHandler {
         self.lock.unlock()
         if send {
             let request = SSHChannelRequestEvent.SubsystemRequest(subsystem: self.subsystem, wantReply: false)
+            context.triggerUserOutboundEvent(request)
+        }
+        context.fireChannelActive()
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let channelData = self.unwrapInboundIn(data)
+        guard case .byteBuffer(let bytes) = channelData.data else {
+            context.fireChannelRead(data)
+            return
+        }
+        let payload = bytes.getBytes(length: bytes.readableBytes) ?? Data()
+        let kind: SSHChannelDataKind
+        switch channelData.type {
+        case .channel:
+            kind = .stdout
+        case .stdErr:
+            kind = .stderr
+        case .ext:
+            kind = .ext
+        }
+        self.onData(kind, payload)
+        context.fireChannelRead(data)
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if let exit = event as? SSHChannelRequestEvent.ExitStatus {
+            self.lock.lock()
+            self.exitCode = Int32(exit.exitStatus)
+            self.lock.unlock()
+        }
+        context.fireUserInboundEventTriggered(event)
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        self.complete()
+        context.fireChannelInactive()
+    }
+
+    func handlerRemoved(context: ChannelHandlerContext) {
+        self.complete()
+        context.fireHandlerRemoved()
+    }
+
+    private func complete() {
+        self.lock.lock()
+        guard !self.completed else {
+            self.lock.unlock()
+            return
+        }
+        self.completed = true
+        let code = self.exitCode
+        self.lock.unlock()
+        self.onExit(code)
+    }
+}
+
+// MARK: - Exec channel handler
+
+/// Handler attached to an exec child channel. Sends the exec request when
+/// the channel becomes active, forwards raw `SSHChannelData` to the caller's
+/// `onData` callback (stdout/stderr/ext), and reports the exit status (or -1
+/// if the channel closed without one) via `onExit`. (Same shape as
+/// `SubsystemChannelHandler`, but requests an exec command instead of a
+/// subsystem.)
+private final class ExecChannelHandler: ChannelInboundHandler {
+    typealias InboundIn = SSHChannelData
+    typealias InboundOut = SSHChannelData
+
+    private let command: String
+    private let onData: @Sendable (SSHChannelDataKind, Data) -> Void
+    private let onExit: @Sendable (Int32) -> Void
+
+    private let lock = NSLock()
+    private var exitCode: Int32 = -1
+    private var completed = false
+    private var requestSent = false
+
+    init(command: String, onData: @escaping @Sendable (SSHChannelDataKind, Data) -> Void,
+         onExit: @escaping @Sendable (Int32) -> Void) {
+        self.command = command
+        self.onData = onData
+        self.onExit = onExit
+    }
+
+    func channelActive(context: ChannelHandlerContext) {
+        self.lock.lock()
+        let send = !self.requestSent
+        if send { self.requestSent = true }
+        self.lock.unlock()
+        if send {
+            let request = SSHChannelRequestEvent.ExecRequest(command: self.command, wantReply: false)
             context.triggerUserOutboundEvent(request)
         }
         context.fireChannelActive()

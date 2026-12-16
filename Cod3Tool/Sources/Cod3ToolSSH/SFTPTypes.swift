@@ -102,5 +102,11 @@ public struct SFTPErrors: Error {}
 public struct SFTPStatusError: Error, CustomStringConvertible {
     public let code: SFTPStatus
     public let message: String
+
+    public init(code: SFTPStatus, message: String) {
+        self.code = code
+        self.message = message
+    }
+
     public var description: String { "SFTP status \(code): \(message)" }
 }

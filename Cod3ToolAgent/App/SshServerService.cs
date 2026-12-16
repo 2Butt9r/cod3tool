@@ -114,12 +114,12 @@ namespace Cod3ToolAgent.App
             shellPsf.setCommand("cmd /k", elements);
             rawServer.setShellFactory(shellPsf);
 
-            // Exec channel: MINA 2.19's CommandFactory.createCommand(session,
-            // command) receives the client's command string directly, so the
-            // stock ProcessShellCommandFactory works as-is (no shell-factory
-            // injection). The spawned process inherits the app CWD, which is
-            // pinned to the workspace above.
-            rawServer.setCommandFactory(new org.apache.sshd.server.shell.ProcessShellCommandFactory());
+            // Exec channel: Cod3CommandFactory intercepts `cod3search`
+            // (in-process recursive search, todo: 檔案搜尋) and delegates
+            // everything else to MINA's stock ProcessShellCommandFactory.
+            // The spawned process inherits the app CWD, which is pinned to
+            // the workspace above.
+            rawServer.setCommandFactory(new Cod3CommandFactory());
 
             server.Start();
             if (!server.IsStarted())

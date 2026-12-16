@@ -37,6 +37,8 @@ internal static class Program
         Run("Unbind of unknown device is a no-op", TestUnbindUnknown);
         Run("Binding and unbinding persist to disk", TestPersistence);
         Run("SshServerService exec channel runs git --version", TestSshServerExec);
+        Run("SshServerService cod3search streams JSON results", TestSshServerSearch);
+        Run("Search size cap: 1 MB searched, over 1 MB skipped", TestSizeLimitJudgment);
 
         Console.WriteLine("--------------------------------------------------------");
         Console.WriteLine($"{_passed} passed, {_failures.Count} failed");
@@ -333,6 +335,86 @@ internal static class Program
             finally { svc.Stop(); }
         }
         finally { Cleanup(dir); }
+    }
+
+    /// <summary>
+    /// End-to-end test of the `cod3search` exec command: seed a workspace
+    /// with known content (nested match, filename match, skipped .git /
+    /// node_modules dirs, binary file), run it over real OpenSSH, assert the
+    /// JSON lines.
+    /// </summary>
+    private static void TestSshServerSearch()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "cod3tool-ssh-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        const int port = 22378;
+        string workspace = Path.Combine(dir, "workspace");
+        var svc = new SshServerService(port, workspace, Path.Combine(dir, "keys"));
+        try
+        {
+            // Seed the workspace with known content.
+            Directory.CreateDirectory(Path.Combine(workspace, "src", "app"));
+            Directory.CreateDirectory(Path.Combine(workspace, ".git"));
+            Directory.CreateDirectory(Path.Combine(workspace, "node_modules", "pkg"));
+            Directory.CreateDirectory(Path.Combine(workspace, "img"));
+            File.WriteAllText(Path.Combine(workspace, "src", "app", "main.py"),
+                "import os\n\n# a zebra in the code\nprint('ok')\n");
+            File.WriteAllText(Path.Combine(workspace, "zebra_report.txt"), "plain file\n");
+            File.WriteAllText(Path.Combine(workspace, ".git", "config"), "zebra\n");
+            File.WriteAllText(Path.Combine(workspace, "node_modules", "pkg", "index.js"), "zebra\n");
+            File.WriteAllBytes(Path.Combine(workspace, "img", "pic.png"),
+                new byte[] { 0x89, 0x50, 0x4E, 0x47, 0, 0, 0, 0, (byte)'z', (byte)'e', (byte)'b', (byte)'r', (byte)'a' });
+
+            svc.Start();
+            try
+            {
+                string outp = RunSsh(port, Path.Combine(dir, "keys", "user_ed25519"), Path.Combine(dir, "known_hosts"), "cod3search zebra");
+                // Content match with the right line number.
+                Assert(outp.Contains("main.py") && outp.Contains("\"line\":3"), $"content match with line 3 missing: {outp}");
+                // Filename match.
+                Assert(outp.Contains("\"matchType\":\"name\"") && outp.Contains("zebra_report.txt"), $"name match missing: {outp}");
+                // Skipped dirs and binary files are absent.
+                Assert(!outp.Contains(".git"), $".git should be skipped: {outp}");
+                Assert(!outp.Contains("node_modules"), $"node_modules should be skipped: {outp}");
+                Assert(!outp.Contains("pic.png"), $"binary file should be skipped: {outp}");
+                // Every result line is valid JSON with the expected fields.
+                int jsonLines = 0;
+                foreach (var line in outp.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (!line.TrimStart().StartsWith("{")) continue; // ignore ssh noise
+                    var obj = System.Text.Json.JsonDocument.Parse(line).RootElement;
+                    Assert(obj.TryGetProperty("path", out _), $"missing path: {line}");
+                    Assert(obj.TryGetProperty("line", out _), $"missing line: {line}");
+                    Assert(obj.TryGetProperty("matchType", out _), $"missing matchType: {line}");
+                    jsonLines++;
+                }
+                Assert(jsonLines >= 2, $"expected at least 2 JSON results, got {jsonLines}: {outp}");
+            }
+            finally { svc.Stop(); }
+        }
+        finally { Cleanup(dir); }
+    }
+
+    /// <summary>
+    /// Unit test for the search size-limit judgment (todo: 單元測試 — 大小上限
+    /// 判斷): a file exactly at the 1 MB cap is still content-searched; one
+    /// byte over is skipped (filename match only). Small files are searched.
+    /// </summary>
+    private static void TestSizeLimitJudgment()
+    {
+        // Exactly at the cap: still content-searched (not "too large").
+        Assert(!SearchService.IsTooLargeForContentSearch(SearchService.MaxFileBytes),
+            "a file exactly 1 MB should still be content-searched");
+        // One byte over the cap: skipped (filename match only).
+        Assert(SearchService.IsTooLargeForContentSearch(SearchService.MaxFileBytes + 1),
+            "a file 1 byte over 1 MB must skip content search");
+        // Well under the cap: searched.
+        Assert(!SearchService.IsTooLargeForContentSearch(0),
+            "an empty file should be content-searched");
+        Assert(!SearchService.IsTooLargeForContentSearch(1024),
+            "a 1 KB file should be content-searched");
+        Assert(!SearchService.IsTooLargeForContentSearch(1024 * 1024 - 1),
+            "a file 1 byte under 1 MB should be content-searched");
     }
 
     /// <summary>Runs one OpenSSH client command against the local test server.</summary>

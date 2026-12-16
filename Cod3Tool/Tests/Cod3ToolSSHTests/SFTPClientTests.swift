@@ -320,4 +320,196 @@ final class SFTPClientTests: XCTestCase {
         XCTAssertEqual(data.readUInt32(at: 0), 0x0102_0304)
         XCTAssertEqual(data.readUInt64(at: 4), 0x0102_0304_0506_0708)
     }
+
+    // MARK: 5. SFTPClientProtocol operations (stat / read / write / mkdir / rename / delete)
+
+    /// Wait until the client has sent at least `count` packets, then return
+    /// the packet at index `index`.
+    private func waitForPacket(_ provider: MockChannelProvider, count: Int, index: Int) async throws -> Data {
+        while provider.sent.count < count {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        return provider.sent[index]
+    }
+
+    /// REALPATH reply resolving `path` to itself.
+    private func feedRealpath(_ provider: MockChannelProvider, requestId: UInt32, path: String) {
+        provider.feed(
+            type: .name,
+            requestId: requestId,
+            body: nameBody(entries: [("", path, Data())])
+        )
+    }
+
+    func testStatProtocolOperation() async throws {
+        let provider = MockChannelProvider()
+        let client = SFTPClient(provider: provider)
+        try await client.connect()
+        let api: SFTPClientProtocol = client
+
+        let task = Task { try await api.stat("/data/a.txt") }
+        _ = try await waitForPacket(provider, count: 2, index: 1)
+        XCTAssertEqual(provider.sent[1].readUInt32(at: 4), UInt32(SFTPType.realpath.rawValue))
+        feedRealpath(provider, requestId: 1, path: "/data/a.txt")
+
+        _ = try await waitForPacket(provider, count: 3, index: 2)
+        XCTAssertEqual(provider.sent[2].readUInt32(at: 4), UInt32(SFTPType.stat.rawValue))
+        XCTAssertEqual(provider.sent[2].readString(at: 12), "/data/a.txt", "STAT body is the canonical path")
+        var attrsBody = Data()
+        attrsBody.appendUInt32(UInt32([.size, .permissions, .acmodtime].rawValue))
+        attrsBody.appendUInt64(1234)
+        attrsBody.appendUInt32(0o100_644)
+        attrsBody.appendUInt32(0) // atime
+        attrsBody.appendUInt32(9_876) // mtime
+        provider.feed(type: .attrs, requestId: 2, body: attrsBody)
+
+        let attrs = try await task.value
+        XCTAssertEqual(attrs.size, 1234)
+        XCTAssertEqual(attrs.permissions, 0o100_644)
+        XCTAssertEqual(attrs.mtime, 9_876)
+    }
+
+    func testReadProtocolOperation() async throws {
+        let provider = MockChannelProvider()
+        let client = SFTPClient(provider: provider)
+        try await client.connect()
+        let api: SFTPClientProtocol = client
+
+        let task = Task { try await api.read("/data/a.txt", offset: 0, length: 5) }
+        _ = try await waitForPacket(provider, count: 2, index: 1)
+        feedRealpath(provider, requestId: 1, path: "/data/a.txt")
+
+        // OPEN (id 2): verify flags = read (0x1).
+        _ = try await waitForPacket(provider, count: 3, index: 2)
+        XCTAssertEqual(provider.sent[2].readUInt32(at: 4), UInt32(SFTPType.open.rawValue))
+        // OPEN body: string "/data/a.txt" (4+11) at 12, flags at 12+15.
+        XCTAssertEqual(provider.sent[2].readUInt32(at: 27), UInt32([.read].rawValue), "OPEN flags are read-only")
+        var handleBody = Data()
+        handleBody.appendString("file-handle-1")
+        provider.feed(type: .handle, requestId: 2, body: handleBody)
+
+        // READ (id 3): reply with 5 bytes of data.
+        _ = try await waitForPacket(provider, count: 4, index: 3)
+        XCTAssertEqual(provider.sent[3].readUInt32(at: 4), UInt32(SFTPType.read.rawValue))
+        var dataBody = Data()
+        dataBody.appendUInt32(5)
+        dataBody.append(contentsOf: "hello".utf8)
+        provider.feed(type: .data, requestId: 3, body: dataBody)
+
+        // CLOSE (id 4): all requested bytes were delivered, no second READ.
+        _ = try await waitForPacket(provider, count: 5, index: 4)
+        XCTAssertEqual(provider.sent[4].readUInt32(at: 4), UInt32(SFTPType.close.rawValue))
+        provider.feedStatus(requestId: 4, code: .success, message: "")
+
+        let bytes = try await task.value
+        XCTAssertEqual(String(decoding: bytes, as: UTF8.self), "hello")
+    }
+
+    func testWriteProtocolOperationWithTruncate() async throws {
+        let provider = MockChannelProvider()
+        let client = SFTPClient(provider: provider)
+        try await client.connect()
+        let api: SFTPClientProtocol = client
+
+        let task = Task { try await api.write("/data/b.txt", data: Data("世界".utf8), truncate: true) }
+        _ = try await waitForPacket(provider, count: 2, index: 1)
+        feedRealpath(provider, requestId: 1, path: "/data/b.txt")
+
+        // OPEN (id 2): flags = write | create | truncate (0x2 | 0x8 | 0x10 = 0x1A).
+        // OPEN body: string "/data/b.txt" (4+11) at 12, flags at 12+15.
+        _ = try await waitForPacket(provider, count: 3, index: 2)
+        XCTAssertEqual(provider.sent[2].readUInt32(at: 4), UInt32(SFTPType.open.rawValue))
+        XCTAssertEqual(provider.sent[2].readUInt32(at: 27), UInt32([.write, .create, .truncate].rawValue))
+        var handleBody = Data()
+        handleBody.appendString("file-handle-2")
+        provider.feed(type: .handle, requestId: 2, body: handleBody)
+
+        // WRITE (id 3): body = handle string (4+13) + offset uint64 + data string (4+6).
+        _ = try await waitForPacket(provider, count: 4, index: 3)
+        XCTAssertEqual(provider.sent[3].readUInt32(at: 4), UInt32(SFTPType.write.rawValue))
+        let body = provider.sent[3].subdata(in: 12..<provider.sent[3].count)
+        XCTAssertEqual(body.readString(at: 0), "file-handle-2")
+        XCTAssertEqual(body.readUInt64(at: 17), 0, "first WRITE is at offset 0")
+        let payload = body.readBytes(6, at: 17 + 8 + 4)
+        XCTAssertEqual(String(decoding: payload ?? Data(), as: UTF8.self), "世界", "UTF-8 payload preserved")
+        provider.feedStatus(requestId: 3, code: .success, message: "")
+
+        // CLOSE (id 4).
+        _ = try await waitForPacket(provider, count: 5, index: 4)
+        XCTAssertEqual(provider.sent[4].readUInt32(at: 4), UInt32(SFTPType.close.rawValue))
+        provider.feedStatus(requestId: 4, code: .success, message: "")
+
+        try await task.value
+    }
+
+    func testMkdirProtocolOperation() async throws {
+        let provider = MockChannelProvider()
+        let client = SFTPClient(provider: provider)
+        try await client.connect()
+        let api: SFTPClientProtocol = client
+
+        let task = Task { try await api.mkdir("/data/newdir") }
+        // mkdir sends SETSTAT directly (no REALPATH), id 1.
+        // body = string "/data/newdir" (4+12) + attrs (16 bytes).
+        _ = try await waitForPacket(provider, count: 2, index: 1)
+        XCTAssertEqual(provider.sent[1].readUInt32(at: 4), UInt32(SFTPType.setstat.rawValue))
+        let body = provider.sent[1].subdata(in: 12..<provider.sent[1].count)
+        XCTAssertEqual(body.readString(at: 0), "/data/newdir")
+        let attrs = SFTPClient.parseAttributes(body.readBytes(16, at: 16) ?? Data())
+        XCTAssertEqual(attrs.permissions, 0o755, "mkdir requests 0o755")
+        provider.feedStatus(requestId: 1, code: .success, message: "")
+
+        try await task.value
+    }
+
+    func testRenameProtocolOperation() async throws {
+        let provider = MockChannelProvider()
+        let client = SFTPClient(provider: provider)
+        try await client.connect()
+        let api: SFTPClientProtocol = client
+
+        let task = Task { try await api.rename("/data/old.txt", "/data/new.txt") }
+        // body = string "/data/old.txt" (4+13) + string "/data/new.txt".
+        _ = try await waitForPacket(provider, count: 2, index: 1)
+        XCTAssertEqual(provider.sent[1].readUInt32(at: 4), UInt32(SFTPType.rename.rawValue))
+        let body = provider.sent[1].subdata(in: 12..<provider.sent[1].count)
+        XCTAssertEqual(body.readString(at: 0), "/data/old.txt")
+        XCTAssertEqual(body.readString(at: 17), "/data/new.txt")
+        provider.feedStatus(requestId: 1, code: .success, message: "")
+
+        try await task.value
+    }
+
+    func testDeleteProtocolOperation() async throws {
+        let provider = MockChannelProvider()
+        let client = SFTPClient(provider: provider)
+        try await client.connect()
+        let api: SFTPClientProtocol = client
+
+        let task = Task { try await api.delete("/data/gone.txt") }
+        _ = try await waitForPacket(provider, count: 2, index: 1)
+        XCTAssertEqual(provider.sent[1].readUInt32(at: 4), UInt32(SFTPType.remove.rawValue))
+        XCTAssertEqual(provider.sent[1].readString(at: 12), "/data/gone.txt")
+        provider.feedStatus(requestId: 1, code: .success, message: "")
+
+        try await task.value
+    }
+
+    func testDeleteSurfacesServerStatusError() async throws {
+        let provider = MockChannelProvider()
+        let client = SFTPClient(provider: provider)
+        try await client.connect()
+        let api: SFTPClientProtocol = client
+
+        let task = Task { try await api.delete("/data/nope.txt") }
+        _ = try await waitForPacket(provider, count: 2, index: 1)
+        provider.feedStatus(requestId: 1, code: .noSuchFile, message: "not found")
+
+        do {
+            try await task.value
+            XCTFail("expected SFTPStatusError")
+        } catch let error as SFTPStatusError {
+            XCTAssertEqual(error.code, .noSuchFile)
+        }
+    }
 }

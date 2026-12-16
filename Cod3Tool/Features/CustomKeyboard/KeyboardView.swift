@@ -8,26 +8,119 @@ public enum KeyboardMode: String {
     case terminal
 }
 
-private enum KeyboardLayer {
+/// The layer the keyboard starts on (used by previews and tests).
+public enum KeyboardLayer: Hashable {
     case letters
     case numbers
-    case symbols
+}
+
+// MARK: - Metrics
+
+/// Proportional keyboard metrics, derived from the available width.
+///
+/// No point values are hard-coded: every size is a fraction of the keyboard
+/// width, following the layout structure of the iOS default keyboard
+/// (10 equal columns, centered 9-key second row, 1.5-column shift/delete,
+/// 1.75 / 5.5 / 2.75-column bottom row, small uniform gaps).
+struct KeyboardMetrics {
+    let width: CGFloat
+
+    /// Side/top/bottom margin of the keyboard body.
+    var margin: CGFloat { width * 0.01 }
+
+    /// Uniform gap between keys.
+    var gap: CGFloat { width * 0.005 }
+
+    /// Inner width (excluding margins).
+    var innerWidth: CGFloat { width - 2 * margin }
+
+    /// One column of the 10-column grid.
+    var column: CGFloat { (innerWidth - 9 * gap) / 10 }
+
+    /// Key height for the top three rows.
+    var keyHeight: CGFloat { column * 0.82 }
+
+    /// Bottom row (space bar row) is taller than the letter rows.
+    var bottomKeyHeight: CGFloat { keyHeight * 1.4 }
+
+    /// Toolbar row height.
+    var toolbarKeyHeight: CGFloat { keyHeight * 0.75 }
+
+    /// Key corner radius (small, like the iOS keys).
+    var cornerRadius: CGFloat { column * 0.12 }
+
+    /// Second-row indent: centers 9 keys under 10.
+    var row2Indent: CGFloat { (column + gap) / 2 }
+
+    /// Width of a key spanning `n` columns (fractional allowed).
+    func span(_ n: CGFloat) -> CGFloat { n * column + (n - 1) * gap }
+
+    /// Column width for rows that hold 9 keys (e.g. the #+= second layer).
+    var symbolWideColumn: CGFloat { (innerWidth - 8 * gap) / 9 }
+
+    /// Unit width for a row holding `n` middle keys flanked by two 1.5-unit
+    /// special keys (#+= / delete on the 123 layer).
+    func flankedUnit(_ n: Int) -> CGFloat {
+        (innerWidth - CGFloat(n + 1) * gap) / (CGFloat(n) + 3)
+    }
+
+    // Bottom row: 123 / space / Return, fractions of the usable width.
+    var toggleKeyWidth: CGFloat { (innerWidth - 2 * gap) * 0.175 }
+    var spaceKeyWidth: CGFloat { (innerWidth - 2 * gap) * 0.55 }
+    var returnKeyWidth: CGFloat { (innerWidth - 2 * gap) * 0.275 }
+
+    // Fonts scale with the keys.
+    var letterFontSize: CGFloat { column * 0.5 }
+    var symbolFontSize: CGFloat { column * 0.45 }
+    var bottomFontSize: CGFloat { column * 0.42 }
+    var toolbarFontSize: CGFloat { column * 0.38 }
+}
+
+// MARK: - Press feedback
+
+/// Visual press feedback: the key darkens and dips slightly while pressed,
+/// like the iOS system keyboard.
+struct KeyStyle: ButtonStyle {
+    var background: Color
+    var pressed: Color
+    var cornerRadius: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(configuration.isPressed ? pressed : background)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.easeOut(duration: 0.06), value: configuration.isPressed)
+    }
 }
 
 // MARK: - KeyboardView
 
 /// A QWERTY keyboard view styled to look like the iOS keyboard.
-/// Pure SwiftUI, iOS 17+. Spike 6 prototype.
+/// Pure SwiftUI, iOS 17+.
 public struct KeyboardView: View {
     @Binding var text: String
     @Binding var cursorPosition: Int
     let mode: KeyboardMode
 
-    @State private var layer: KeyboardLayer = .letters
+    @State private var layer: KeyboardLayer
     @State private var isShift: Bool = false
     @State private var isCapsLock: Bool = false
     @State private var isSymbolLayer2: Bool = false
     @Environment(\.colorScheme) var colorScheme
+
+    public init(
+        text: Binding<String>,
+        cursorPosition: Binding<Int>,
+        mode: KeyboardMode = .editor,
+        initialLayer: KeyboardLayer = .letters
+    ) {
+        _text = text
+        _cursorPosition = cursorPosition
+        self.mode = mode
+        _layer = State(initialValue: initialLayer)
+        KeyboardHaptics.prepare()
+    }
 
     // MARK: Colors
 
@@ -66,322 +159,348 @@ public struct KeyboardView: View {
     // MARK: Body
 
     public var body: some View {
-        VStack(spacing: 0) {
-            mainKeyArea
-            bottomRow
-            toolbar
+        GeometryReader { geo in
+            let m = KeyboardMetrics(width: geo.size.width)
+            VStack(spacing: m.gap) {
+                mainKeyArea(m)
+                bottomRow(m)
+                toolbar(m)
+            }
+            .padding(m.margin)
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 8)
         .background(background)
     }
 
     // MARK: Main Key Area
 
     @ViewBuilder
-    private var mainKeyArea: some View {
+    private func mainKeyArea(_ m: KeyboardMetrics) -> some View {
         switch layer {
         case .letters:
-            letterRows
+            letterRows(m)
         case .numbers:
-            numberRows
+            numberRows(m)
         case .symbols:
             if isSymbolLayer2 {
-                symbolLayer2Rows
+                symbolLayer2Rows(m)
             } else {
-                symbolRows
+                symbolRows(m)
             }
         }
     }
 
     // MARK: Letter Rows
 
-    private var letterRows: some View {
-        VStack(spacing: 2) {
+    private func letterRows(_ m: KeyboardMetrics) -> some View {
+        VStack(spacing: m.gap) {
             // Row 1: Q W E R T Y U I O P
-            HStack(spacing: 2) {
+            HStack(spacing: m.gap) {
                 ForEach("QWERTYUIOP", id: \.self) { ch in
-                    letterKey(ch)
+                    letterKey(ch, m)
                 }
             }
-            // Row 2: A S D F G H J K L (indented)
-            HStack(spacing: 2) {
-                Spacer().frame(width: 20)
+            // Row 2: A S D F G H J K L (indented, centered under row 1)
+            HStack(spacing: m.gap) {
+                Spacer().frame(width: m.row2Indent)
                 ForEach("ASDFGHJKL", id: \.self) { ch in
-                    letterKey(ch)
+                    letterKey(ch, m)
                 }
-                Spacer().frame(width: 20)
+                Spacer().frame(width: m.row2Indent)
             }
             // Row 3: Shift, Z X C V B N M, Delete
-            HStack(spacing: 2) {
-                shiftKey
+            HStack(spacing: m.gap) {
+                shiftKey(m)
                 ForEach("ZXCVBNM", id: \.self) { ch in
-                    letterKey(ch)
+                    letterKey(ch, m)
                 }
-                deleteKey
+                deleteKey(m)
             }
         }
     }
 
     // MARK: Number Rows
 
-    private var numberRows: some View {
-        VStack(spacing: 2) {
+    private func numberRows(_ m: KeyboardMetrics) -> some View {
+        let unit = m.flankedUnit(8)
+        return VStack(spacing: m.gap) {
             // Row 1: 1 2 3 4 5 6 7 8 9 0
-            HStack(spacing: 2) {
+            HStack(spacing: m.gap) {
                 ForEach("1234567890", id: \.self) { ch in
-                    symbolKey(ch, fontSize: 18)
+                    symbolKey(ch, m)
                 }
             }
             // Row 2: - / : ; ( ) { } [ ]
-            HStack(spacing: 2) {
+            HStack(spacing: m.gap) {
                 ForEach(["-", "/", ":", ";", "(", ")", "{", "}", "[", "]"], id: \.self) { ch in
-                    symbolKey(ch, fontSize: 16)
+                    symbolKey(ch, m)
                 }
             }
             // Row 3: #+= . , = _ $ & @ " Delete
-            HStack(spacing: 2) {
-                symbolLayerToggleKey
+            HStack(spacing: m.gap) {
+                symbolLayerToggleKey(m, width: 1.5 * unit)
                 ForEach([".", ",", "=", "_", "$", "&", "@", "\""], id: \.self) { ch in
-                    symbolKey(ch, fontSize: 16)
+                    symbolKey(ch, m, width: unit)
                 }
-                deleteKey
+                deleteKey(m, width: 1.5 * unit)
             }
         }
     }
 
     // MARK: Symbol Rows (layer 1)
 
-    private var symbolRows: some View {
-        VStack(spacing: 2) {
+    private func symbolRows(_ m: KeyboardMetrics) -> some View {
+        let unit = m.flankedUnit(8)
+        return VStack(spacing: m.gap) {
             // Row 1: 1 2 3 4 5 6 7 8 9 0
-            HStack(spacing: 2) {
+            HStack(spacing: m.gap) {
                 ForEach("1234567890", id: \.self) { ch in
-                    symbolKey(ch, fontSize: 18)
+                    symbolKey(ch, m)
                 }
             }
             // Row 2: - / : ; ( ) { } [ ]
-            HStack(spacing: 2) {
+            HStack(spacing: m.gap) {
                 ForEach(["-", "/", ":", ";", "(", ")", "{", "}", "[", "]"], id: \.self) { ch in
-                    symbolKey(ch, fontSize: 16)
+                    symbolKey(ch, m)
                 }
             }
             // Row 3: #+= . , = _ $ & @ " Delete
-            HStack(spacing: 2) {
-                symbolLayerToggleKey
+            HStack(spacing: m.gap) {
+                symbolLayerToggleKey(m, width: 1.5 * unit)
                 ForEach([".", ",", "=", "_", "$", "&", "@", "\""], id: \.self) { ch in
-                    symbolKey(ch, fontSize: 16)
+                    symbolKey(ch, m, width: unit)
                 }
-                deleteKey
+                deleteKey(m, width: 1.5 * unit)
             }
         }
     }
 
     // MARK: Symbol Layer 2 Rows (#+=)
 
-    private var symbolLayer2Rows: some View {
-        VStack(spacing: 2) {
+    private func symbolLayer2Rows(_ m: KeyboardMetrics) -> some View {
+        let unit = m.flankedUnit(9)
+        return VStack(spacing: m.gap) {
             // Row 1: ? ! ' % ^ ~ ` | \
-            HStack(spacing: 2) {
+            HStack(spacing: m.gap) {
                 ForEach(["?", "!", "'", "%", "^", "~", "`", "|", "\\"], id: \.self) { ch in
-                    symbolKey(ch, fontSize: 16)
+                    symbolKey(ch, m, width: m.symbolWideColumn)
                 }
             }
             // Row 2: # + = < > * / & $
-            HStack(spacing: 2) {
+            HStack(spacing: m.gap) {
                 ForEach(["#", "+", "=", "<", ">", "*", "/", "&", "$"], id: \.self) { ch in
-                    symbolKey(ch, fontSize: 16)
+                    symbolKey(ch, m, width: m.symbolWideColumn)
                 }
             }
             // Row 3: remaining symbols
-            HStack(spacing: 2) {
-                symbolLayerToggleKey
+            HStack(spacing: m.gap) {
+                symbolLayerToggleKey(m, width: 1.5 * unit)
                 ForEach(["[", "]", "{", "}", "(", ")", ";", ":", ","], id: \.self) { ch in
-                    symbolKey(ch, fontSize: 16)
+                    symbolKey(ch, m, width: unit)
                 }
-                deleteKey
+                deleteKey(m, width: 1.5 * unit)
             }
         }
     }
 
     // MARK: Bottom Row
 
-    private var bottomRow: some View {
-        HStack(spacing: 2) {
+    private func bottomRow(_ m: KeyboardMetrics) -> some View {
+        HStack(spacing: m.gap) {
             // 123 / ABC toggle
-            Button(action: switchLayer) {
-                Text(layer == .letters ? "123" : "ABC")
-                    .font(.system(size: 16, weight: .medium))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .background(specialKeyBackground)
-                    .foregroundColor(keyTextColor)
-                    .cornerRadius(5)
-            }
-            .buttonStyle(.plain)
-            .frame(width: 70)
+            keyButton(
+                label: Text(layer == .letters ? "123" : "ABC")
+                    .font(.system(size: m.bottomFontSize, weight: .medium))
+                    .foregroundColor(keyTextColor),
+                width: m.toggleKeyWidth,
+                height: m.bottomKeyHeight,
+                background: specialKeyBackground,
+                pressed: specialKeyPressedBackground,
+                m: m,
+                action: switchLayer
+            )
 
             // Space
-            Button(action: insertSpace) {
-                Text("space")
-                    .font(.system(size: 16))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .background(keyBackground)
-                    .foregroundColor(keyTextColor.opacity(0.5))
-                    .cornerRadius(5)
-            }
-            .buttonStyle(.plain)
+            keyButton(
+                label: Text("space")
+                    .font(.system(size: m.bottomFontSize))
+                    .foregroundColor(keyTextColor.opacity(0.5)),
+                width: m.spaceKeyWidth,
+                height: m.bottomKeyHeight,
+                background: keyBackground,
+                pressed: keyPressedBackground,
+                m: m,
+                action: insertSpace
+            )
 
             // Return
-            Button(action: insertNewline) {
-                Text("return")
-                    .font(.system(size: 16, weight: .medium))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .background(returnKeyBackground)
-                    .foregroundColor(.white)
-                    .cornerRadius(5)
-            }
-            .buttonStyle(.plain)
-            .frame(width: 100)
+            keyButton(
+                label: Text("return")
+                    .font(.system(size: m.bottomFontSize, weight: .medium))
+                    .foregroundColor(.white),
+                width: m.returnKeyWidth,
+                height: m.bottomKeyHeight,
+                background: returnKeyBackground,
+                pressed: returnKeyPressedBackground,
+                m: m,
+                action: insertNewline
+            )
         }
-        .padding(.top, 2)
     }
 
     // MARK: Toolbar
 
-    private var toolbar: some View {
-        HStack(spacing: 8) {
+    private func toolbar(_ m: KeyboardMetrics) -> some View {
+        HStack(spacing: m.gap) {
             switch mode {
             case .editor:
-                toolbarButton(icon: "arrow.uturn.backward", action: {})
-                toolbarButton(icon: "arrow.uturn.forward", action: {})
-                toolbarButton(icon: "square.and.arrow.down", action: {})
-                toolbarButton(icon: "doc.on.doc", action: {})
-                toolbarButton(icon: "doc.on.clipboard", action: {})
-                Text("Tab")
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 36, height: 30)
-                    .background(specialKeyBackground)
-                    .foregroundColor(keyTextColor)
-                    .cornerRadius(4)
-                toolbarButton(icon: "ellipsis", action: {})
+                toolbarButton(m, icon: "arrow.uturn.backward", action: {})
+                toolbarButton(m, icon: "arrow.uturn.forward", action: {})
+                toolbarButton(m, icon: "square.and.arrow.down", action: {})
+                toolbarButton(m, icon: "doc.on.doc", action: {})
+                toolbarButton(m, icon: "doc.on.clipboard", action: {})
+                textToolbarButton(m, label: "Tab", action: {})
+                toolbarButton(m, icon: "ellipsis", action: {})
             case .terminal:
-                toolbarButton(icon: "arrow.up", action: {})
-                toolbarButton(icon: "arrow.down", action: {})
-                toolbarButton(icon: "arrow.left", action: {})
-                toolbarButton(icon: "arrow.right", action: {})
-                toolbarButton(icon: "doc.on.doc", action: {})
-                toolbarButton(icon: "doc.on.clipboard", action: {})
-                Text("Tab")
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 36, height: 30)
-                    .background(specialKeyBackground)
-                    .foregroundColor(keyTextColor)
-                    .cornerRadius(4)
-                Text("Esc")
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 36, height: 30)
-                    .background(specialKeyBackground)
-                    .foregroundColor(keyTextColor)
-                    .cornerRadius(4)
-                Text("Ctrl+C")
-                    .font(.system(size: 11, weight: .medium))
-                    .frame(width: 50, height: 30)
-                    .background(specialKeyBackground)
-                    .foregroundColor(keyTextColor)
-                    .cornerRadius(4)
+                toolbarButton(m, icon: "arrow.up", action: {})
+                toolbarButton(m, icon: "arrow.down", action: {})
+                toolbarButton(m, icon: "arrow.left", action: {})
+                toolbarButton(m, icon: "arrow.right", action: {})
+                toolbarButton(m, icon: "doc.on.doc", action: {})
+                toolbarButton(m, icon: "doc.on.clipboard", action: {})
+                textToolbarButton(m, label: "Tab", action: {})
+                textToolbarButton(m, label: "Esc", action: {})
+                textToolbarButton(m, label: "Ctrl+C", action: {})
             }
-            Spacer()
-            // Collapse button always at the far right
-            toolbarButton(icon: "chevron.down", action: {})
+            // Collapse stays pinned to the far right of the whole keyboard,
+            // not just at the end of the option list.
+            Spacer(minLength: m.gap)
+            toolbarButton(m, icon: "chevron.down", action: {})
         }
-        .padding(.top, 6)
-        .padding(.horizontal, 4)
     }
 
     // MARK: Key Builders
 
-    private func letterKey(_ ch: Character) -> some View {
+    /// Shared key builder: press feedback via `KeyStyle`, haptics on press.
+    private func keyButton<Label: View>(
+        label: Label,
+        width: CGFloat,
+        height: CGFloat,
+        background: Color,
+        pressed: Color,
+        m: KeyboardMetrics,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: {
+            KeyboardHaptics.keyPress()
+            action()
+        }) {
+            label
+                .frame(width: width, height: height)
+        }
+        .buttonStyle(KeyStyle(background: background, pressed: pressed, cornerRadius: m.cornerRadius))
+    }
+
+    private func letterKey(_ ch: Character, _ m: KeyboardMetrics) -> some View {
         let displayChar: String = isShift || isCapsLock
             ? String(ch).uppercased()
             : String(ch).lowercased()
-
-        return Button(action: { insertCharacter(displayChar) }) {
-            Text(displayChar)
-                .font(.system(size: 18))
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .background(keyBackground)
-                .foregroundColor(keyTextColor)
-                .cornerRadius(5)
-        }
-        .buttonStyle(.plain)
+        return keyButton(
+            label: Text(displayChar)
+                .font(.system(size: m.letterFontSize))
+                .foregroundColor(keyTextColor),
+            width: m.column,
+            height: m.keyHeight,
+            background: keyBackground,
+            pressed: keyPressedBackground,
+            m: m,
+            action: { insertCharacter(displayChar) }
+        )
     }
 
-    private func symbolKey(_ ch: String, fontSize: CGFloat) -> some View {
-        Button(action: { insertCharacter(ch) }) {
-            Text(ch)
-                .font(.system(size: fontSize))
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .background(keyBackground)
-                .foregroundColor(keyTextColor)
-                .cornerRadius(5)
-        }
-        .buttonStyle(.plain)
+    private func symbolKey(_ ch: String, _ m: KeyboardMetrics, width: CGFloat? = nil) -> some View {
+        keyButton(
+            label: Text(ch)
+                .font(.system(size: m.symbolFontSize))
+                .foregroundColor(keyTextColor),
+            width: width ?? m.column,
+            height: m.keyHeight,
+            background: keyBackground,
+            pressed: keyPressedBackground,
+            m: m,
+            action: { insertCharacter(ch) }
+        )
     }
 
-    private var shiftKey: some View {
-        Button(action: toggleShift) {
-            Image(systemName: isCapsLock ? "shift.fill" : "shift")
-                .font(.system(size: 18))
-                .frame(width: 50)
-                .frame(height: 44)
-                .background(specialKeyBackground)
-                .foregroundColor(keyTextColor)
-                .cornerRadius(5)
-        }
-        .buttonStyle(.plain)
+    private func shiftKey(_ m: KeyboardMetrics) -> some View {
+        keyButton(
+            label: Image(systemName: isCapsLock ? "shift.fill" : "shift")
+                .font(.system(size: m.symbolFontSize))
+                .foregroundColor(keyTextColor),
+            width: m.span(1.5),
+            height: m.keyHeight,
+            background: specialKeyBackground,
+            pressed: specialKeyPressedBackground,
+            m: m,
+            action: toggleShift
+        )
     }
 
-    private var deleteKey: some View {
-        Button(action: deleteCharacter) {
-            Image(systemName: "delete.left")
-                .font(.system(size: 18))
-                .frame(width: 50)
-                .frame(height: 44)
-                .background(specialKeyBackground)
-                .foregroundColor(keyTextColor)
-                .cornerRadius(5)
-        }
-        .buttonStyle(.plain)
+    private func deleteKey(_ m: KeyboardMetrics, width: CGFloat? = nil) -> some View {
+        keyButton(
+            label: Image(systemName: "delete.left")
+                .font(.system(size: m.symbolFontSize))
+                .foregroundColor(keyTextColor),
+            width: width ?? m.span(1.5),
+            height: m.keyHeight,
+            background: specialKeyBackground,
+            pressed: specialKeyPressedBackground,
+            m: m,
+            action: deleteCharacter
+        )
     }
 
-    private var symbolLayerToggleKey: some View {
-        Button(action: { isSymbolLayer2.toggle() }) {
-            Text("#+=")
-                .font(.system(size: 14, weight: .medium))
-                .frame(width: 50)
-                .frame(height: 44)
-                .background(specialKeyBackground)
-                .foregroundColor(keyTextColor)
-                .cornerRadius(5)
-        }
-        .buttonStyle(.plain)
+    private func symbolLayerToggleKey(_ m: KeyboardMetrics, width: CGFloat? = nil) -> some View {
+        keyButton(
+            label: Text("#+=")
+                .font(.system(size: m.symbolFontSize, weight: .medium))
+                .foregroundColor(keyTextColor),
+            width: width ?? m.span(1.5),
+            height: m.keyHeight,
+            background: specialKeyBackground,
+            pressed: specialKeyPressedBackground,
+            m: m,
+            action: { isSymbolLayer2.toggle() }
+        )
     }
 
-    private func toolbarButton(icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 16))
-                .frame(width: 36, height: 30)
-                .background(specialKeyBackground)
-                .foregroundColor(keyTextColor)
-                .cornerRadius(4)
-        }
-        .buttonStyle(.plain)
+    private func toolbarButton(_ m: KeyboardMetrics, icon: String, action: @escaping () -> Void) -> some View {
+        keyButton(
+            label: Image(systemName: icon)
+                .font(.system(size: m.toolbarFontSize))
+                .foregroundColor(keyTextColor),
+            width: m.column * 0.9,
+            height: m.toolbarKeyHeight,
+            background: specialKeyBackground,
+            pressed: specialKeyPressedBackground,
+            m: m,
+            action: action
+        )
+    }
+
+    private func textToolbarButton(_ m: KeyboardMetrics, label: String, action: @escaping () -> Void) -> some View {
+        keyButton(
+            label: Text(label)
+                .font(.system(size: m.toolbarFontSize, weight: .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundColor(keyTextColor),
+            width: m.column * 1.1,
+            height: m.toolbarKeyHeight,
+            background: specialKeyBackground,
+            pressed: specialKeyPressedBackground,
+            m: m,
+            action: action
+        )
     }
 
     // MARK: Actions
@@ -438,9 +557,16 @@ public struct KeyboardView: View {
 
 // MARK: - Preview
 
-#Preview {
+#Preview("ABC") {
     @Previewable @State var text = "Hello"
     @Previewable @State var cursor = 5
-    return KeyboardView(text: $text, cursorPosition: $cursor, mode: .editor)
-        .frame(height: 260)
+    return KeyboardView(text: $text, cursorPosition: $cursor, mode: .editor, initialLayer: .letters)
+        .frame(height: 280)
+}
+
+#Preview("123") {
+    @Previewable @State var text = "Hello"
+    @Previewable @State var cursor = 5
+    return KeyboardView(text: $text, cursorPosition: $cursor, mode: .editor, initialLayer: .numbers)
+        .frame(height: 280)
 }

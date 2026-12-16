@@ -42,7 +42,11 @@ struct SessionScreen: View {
                     FolderPickerScreen(vm: picker, hostName: host.name)
                 }
             case .ready(let root):
-                sessionView(root: root)
+                if let tree = vm.fileTree, let main = vm.mainWindow, let picker = vm.filePicker {
+                    sessionReadyView(root: root, tree: tree, main: main, picker: picker)
+                } else {
+                    ProgressView()
+                }
             }
         }
         .navigationTitle(host.name)
@@ -56,47 +60,83 @@ struct SessionScreen: View {
             // Popped without an explicit disconnect: tear the SSH stack down.
             vm.disconnect()
         }
+        .confirmationDialog(
+            "以哪種方式打開「\(vm.pendingAskFile?.name ?? "")」？",
+            isPresented: $vm.showAsk,
+            titleVisibility: .visible
+        ) {
+            Button("以編輯器打開") { vm.openAsk(mode: .editor) }
+            Button("以預覽打開") { vm.openAsk(mode: .preview) }
+            Button("取消", role: .cancel) {}
+        }
+        .sheet(isPresented: $vm.showSettings) {
+            SettingsScreen()
+        }
+        .sheet(isPresented: $vm.showSearch) {
+            if let search = vm.search {
+                SearchResultsView(
+                    model: search,
+                    onOpenResult: { vm.openSearchResult($0) },
+                    onClose: { vm.showSearch = false }
+                )
+            }
+        }
     }
 
     // MARK: - Connected session
 
-    private func sessionView(root: String) -> some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 8) {
-                Circle().fill(.green).frame(width: 10, height: 10)
-                Text("已連線到 \(host.name)")
-                    .font(.headline)
+    private func sessionReadyView(root: String, tree: FileTreeViewModel, main: SessionMainWindowModel, picker: WindowFilePickerModel) -> some View {
+        GeometryReader { geo in
+            let drawerWidth = min(320, geo.size.width * 0.85)
+            ZStack(alignment: .leading) {
+                SessionMainWindow(
+                    model: main,
+                    filePicker: picker,
+                    folderName: Self.displayName(for: root),
+                    onOpenDrawer: { vm.openDrawer() },
+                    onPickFile: { vm.openFile($0) },
+                    onOpenSearch: { vm.showSearch = true },
+                    onDisconnect: { vm.disconnect(); onDisconnect() }
+                )
+                if vm.drawerOpen {
+                    Color.black.opacity(0.4)
+                        .ignoresSafeArea()
+                        .onTapGesture { vm.closeDrawer() }
+                        .transition(.opacity)
+                    FileTreeDrawer(
+                        vm: tree,
+                        hostName: host.name,
+                        rootName: Self.displayName(for: root),
+                        onOpenFile: { vm.openFile($0) },
+                        onSettings: { vm.showSettings = true }
+                    )
+                    .frame(width: drawerWidth)
+                    .frame(maxHeight: .infinity)
+                    .background(.background)
+                    .ignoresSafeArea(edges: .vertical)
+                    .transition(.move(edge: .leading))
+                    .gesture(
+                        DragGesture()
+                            .onEnded { value in
+                                if value.translation.width < -60 {
+                                    vm.closeDrawer()
+                                }
+                            }
+                    )
+                }
             }
-            if !host.os.isEmpty {
-                Text(host.version.isEmpty ? host.os : "\(host.os) \(host.version)")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("工作資料夾")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(root)
-                    .font(.body)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
-            .padding(.horizontal)
-            Spacer()
-            Button {
-                vm.disconnect()
-                onDisconnect()
-            } label: {
-                Label("斷開連線", systemImage: "xmark.circle")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .padding(.horizontal)
+            .animation(.easeInOut(duration: 0.25), value: vm.drawerOpen)
         }
-        .padding(.top, 32)
+    }
+
+    /// The last path component, for display ("…/Documents" -> "Documents").
+    static func displayName(for path: String) -> String {
+        if path == "/" { return "根目錄" }
+        let trimmed = path.hasSuffix("/") ? String(path.dropLast()) : path
+        if let slash = trimmed.lastIndex(of: "/") {
+            return String(trimmed[trimmed.index(after: slash)...])
+        }
+        return trimmed
     }
 
     // MARK: - Failure
@@ -153,6 +193,15 @@ final class SessionViewModel: ObservableObject {
 
     @Published private(set) var phase: Phase = .connecting
     @Published private(set) var picker: FolderPickerViewModel?
+    @Published private(set) var fileTree: FileTreeViewModel?
+    @Published private(set) var mainWindow: SessionMainWindowModel?
+    @Published private(set) var filePicker: WindowFilePickerModel?
+    @Published var drawerOpen = false
+    @Published var showAsk = false
+    @Published var showSettings = false
+    @Published var showSearch = false
+    @Published private(set) var search: SearchViewModel?
+    @Published private(set) var pendingAskFile: RemoteFile?
 
     private let hostId: String
     private let hostName: String
@@ -202,7 +251,7 @@ final class SessionViewModel: ObservableObject {
                     startPath: startPath
                 )
                 picker.onSelect = { [weak self] path in
-                    self?.phase = .ready(path)
+                    self?.enterWorkspace(root: path)
                 }
                 self.picker = picker
                 self.phase = .pickFolder
@@ -211,6 +260,83 @@ final class SessionViewModel: ObservableObject {
                 // 人話錯誤：先中文說連不上，再列具體建議。
                 self.phase = .failed(ConnectionErrors.relayFailed(error, computerName: hostName))
             }
+        }
+    }
+
+    /// Anchor the session on the chosen folder and open the ready screen.
+    func enterWorkspace(root: String) {
+        guard let service, let sftp = service.sftp else { return }
+        let tree = FileTreeViewModel(engine: sftp, root: root)
+        let main = SessionMainWindowModel()
+        let picker = WindowFilePickerModel(engine: sftp, root: root)
+        let search = SearchViewModel(service: service)
+        self.fileTree = tree
+        self.mainWindow = main
+        self.filePicker = picker
+        self.search = search
+        self.phase = .ready(root)
+        self.drawerOpen = false
+        tree.loadRoot()
+    }
+
+    // MARK: Drawer
+
+    func openDrawer() {
+        drawerOpen = true
+    }
+
+    func closeDrawer() {
+        drawerOpen = false
+    }
+
+    /// Open a file tapped in the drawer (rules.md §4.3): image -> preview
+    /// directly, .md/.html -> ask, everything else -> editor. Closes the
+    /// drawer after opening.
+    func openFile(_ file: RemoteFile) {
+        switch FileOpenKind.classify(extension: file.fileExtension) {
+        case .editor:
+            mainWindow?.open(path: file.path, name: file.name, mode: .editor)
+            closeDrawer()
+        case .preview:
+            mainWindow?.open(path: file.path, name: file.name, mode: .preview)
+            closeDrawer()
+        case .ask:
+            pendingAskFile = file
+            showAsk = true
+        }
+    }
+
+    /// Continue an "ask" open with the mode the user chose.
+    func openAsk(mode: OpenFileTab.Mode) {
+        guard let file = pendingAskFile else { return }
+        mainWindow?.open(path: file.path, name: file.name, mode: mode)
+        pendingAskFile = nil
+        showAsk = false
+        closeDrawer()
+    }
+
+    /// Open a search result (todo: 檔案搜尋) in the main window. The agent's
+    /// search root is the SFTP jail, so "/" + relative path is the SFTP path.
+    func openSearchResult(_ result: Cod3SearchResult) {
+        let file = RemoteFile(
+            path: result.sftpPath,
+            name: result.fileName,
+            isDirectory: false,
+            size: nil,
+            mtime: nil,
+            permissions: ""
+        )
+        switch FileOpenKind.classify(extension: file.fileExtension) {
+        case .editor:
+            mainWindow?.open(path: file.path, name: file.name, mode: .editor)
+            showSearch = false
+        case .preview:
+            mainWindow?.open(path: file.path, name: file.name, mode: .preview)
+            showSearch = false
+        case .ask:
+            pendingAskFile = file
+            showAsk = true
+            showSearch = false
         }
     }
 

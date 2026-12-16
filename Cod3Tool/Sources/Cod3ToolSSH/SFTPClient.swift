@@ -263,7 +263,7 @@ public final class SFTPClient: @unchecked Sendable {
     /// Write `data` to `path`, creating the file if needed.
     /// With `truncate == true` the file is truncated to zero length first.
     /// The path is canonicalized first.
-    public func write(_ path: String, data: Data, truncate: Bool = false) async throws {
+    public func write(_ path: String, data: Data, truncate: Bool) async throws {
         let real = try await realpath(path)
         var flags: SFTPOpenFlags = [.write, .create]
         if truncate { flags.insert(.truncate) }
@@ -304,6 +304,11 @@ public final class SFTPClient: @unchecked Sendable {
     /// Remove a file or empty directory.
     public func remove(_ path: String) async throws {
         _ = try await request(.remove, body: Data().appendingString(path))
+    }
+
+    /// Remove a file or empty directory (`SFTPClientProtocol` spelling).
+    public func delete(_ path: String) async throws {
+        try await remove(path)
     }
 
     // MARK: Request/response core
@@ -584,6 +589,12 @@ extension Data {
         return readUInt32(at: 0) ?? 0
     }
 }
+
+// MARK: - Protocol conformance
+
+/// `SFTPClient` is the iOS implementation of the platform-agnostic
+/// `SFTPClientProtocol` (rules.md §3.4).
+extension SFTPClient: SFTPClientProtocol {}
 
 extension Data {
     /// Split into non-overlapping chunks of at most `size` bytes.

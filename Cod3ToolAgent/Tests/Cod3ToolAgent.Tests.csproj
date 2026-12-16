@@ -13,6 +13,8 @@
          dependencies and stay runnable offline. -->
     <Compile Include="..\App\PairingService.cs" Link="App\PairingService.cs" />
     <Compile Include="..\App\SshServerService.cs" Link="App\SshServerService.cs" />
+    <Compile Include="..\App\SearchService.cs" Link="App\SearchService.cs" />
+    <Compile Include="..\App\Cod3CommandFactory.cs" Link="App\Cod3CommandFactory.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="ApacheMinaSSHD.NET.Wrapper" Version="1.0.0.9" />
