@@ -211,11 +211,13 @@ func (h *Hub) buildRoster(phoneID string) protocol.Payload {
 	for _, agentID := range agentIDs {
 		name := agentID
 		online := false
+		protoVer := 0
 		if d := h.store.Device(agentID); d != nil {
 			name = d.Name
 			online = d.Online
+			protoVer = d.ProtocolVersion
 		}
-		info = append(info, protocol.ComputerInfo{DeviceID: agentID, Name: name, Online: online})
+		info = append(info, protocol.ComputerInfo{DeviceID: agentID, Name: name, Online: online, ProtocolVersion: protoVer})
 	}
 	return protocol.Payload{Computers: &protocol.ComputersPayload{Computers: info}}
 }
@@ -316,7 +318,7 @@ func (h *Hub) handleWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		deviceID := msg.DeviceID
-		h.store.Register(deviceID, reg.Name, reg.OS, reg.Version)
+		h.store.Register(deviceID, reg.Name, reg.OS, reg.Version, reg.ProtocolVersion)
 		h.store.SetHostKey(deviceID, reg.HostKey)
 		c = &conn{id: deviceID, ws: ws, kind: "agent", ip: ip}
 		h.addConn(c)
@@ -511,9 +513,10 @@ func (h *Hub) handlePairingRequest(c *conn, pr *protocol.PairingRequest, ip stri
 			Type:     protocol.KindPairingStatus,
 			DeviceID: pc.AgentID,
 			Payload:  protocol.Payload{PairingStatus: &protocol.PairingStatus{
-				Code:    pr.Code,
-				PhoneID: pr.PhoneID,
-				Action:  protocol.ActionRequested,
+				Code:                 pr.Code,
+				PhoneID:              pr.PhoneID,
+				Action:               protocol.ActionRequested,
+				PhoneProtocolVersion: pr.ProtocolVersion,
 			}},
 		})
 	}
@@ -563,9 +566,10 @@ func (h *Hub) handlePairingDecision(c *conn, msg protocol.Message) {
 			Type:     protocol.KindPairingResponse,
 			DeviceID: pp.phoneID,
 			Payload:  protocol.Payload{PairingResponse: &protocol.PairingResponse{
-				OK:               true,
-				PairingToken:     tok,
-				ComputerDeviceID: pp.agentID,
+				OK:                   true,
+				PairingToken:         tok,
+				ComputerDeviceID:     pp.agentID,
+				AgentProtocolVersion: pd.AgentProtocolVersion,
 			}},
 		})
 
@@ -587,13 +591,19 @@ func (h *Hub) handlePairingDecision(c *conn, msg protocol.Message) {
 			}},
 		})
 
-		// Tell the phone the pairing was rejected.
+		// Tell the phone the pairing was rejected. When the agent provided
+		// a human-readable (Chinese) reason — e.g. "手機端太舊，請更新 App"
+		// — forward it instead of the generic "rejected".
+		reason := pd.Reason
+		if reason == "" {
+			reason = "rejected"
+		}
 		h.sendJSON(pp.phone, &protocol.Message{
 			Type:     protocol.KindPairingResponse,
 			DeviceID: pp.phoneID,
 			Payload:  protocol.Payload{PairingResponse: &protocol.PairingResponse{
 				OK:     false,
-				Reason: "rejected",
+				Reason: reason,
 			}},
 		})
 	}

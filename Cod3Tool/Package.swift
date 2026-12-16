@@ -32,7 +32,7 @@ let package = Package(
         .executable(name: "SpikeRunner", targets: ["SpikeRunner"])
     ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-nio-ssh.git", from: "1.0.0"),
+        .package(url: "https://github.com/apple/swift-nio-ssh.git", from: "0.15.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.60.0")
     ],
     targets: [

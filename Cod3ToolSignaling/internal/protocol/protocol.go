@@ -85,6 +85,10 @@ type Payload struct {
 type PairingRequest struct {
 	PhoneID string `json:"phoneId"`
 	Code    string `json:"code"`
+	// ProtocolVersion is the phone's wire protocol version (1 for now).
+	// The server forwards it to the agent so the agent can reject
+	// incompatible phones with a Chinese message (version check).
+	ProtocolVersion int `json:"protocolVersion,omitempty"`
 }
 
 // PairingResponse: server -> phone.
@@ -93,6 +97,9 @@ type PairingResponse struct {
 	PairingToken     string  `json:"pairingToken,omitempty"`
 	ComputerDeviceID string  `json:"computerDeviceId,omitempty"`
 	Reason           string  `json:"reason,omitempty"`
+	// AgentProtocolVersion is the agent's wire protocol version so the
+	// phone can check compatibility and show a Chinese message.
+	AgentProtocolVersion int `json:"agentProtocolVersion,omitempty"`
 }
 
 // PairingCode: agent -> server.
@@ -107,6 +114,9 @@ type PairingStatus struct {
 	PhoneID      string `json:"phoneId"`
 	Action       string `json:"action"` // requested | approved | rejected
 	PairingToken string `json:"pairingToken,omitempty"` // present on approved
+	// PhoneProtocolVersion is the phone's wire protocol version, forwarded
+	// from the pairingRequest so the agent can check compatibility.
+	PhoneProtocolVersion int `json:"phoneProtocolVersion,omitempty"`
 }
 
 const (
@@ -120,6 +130,12 @@ type PairingDecision struct {
 	Code    string `json:"code"`
 	PhoneID string `json:"phoneId"`
 	Action  string `json:"action"` // approved | rejected
+	// AgentProtocolVersion is the agent's wire protocol version, echoed
+	// back to the phone in the pairingResponse.
+	AgentProtocolVersion int `json:"agentProtocolVersion,omitempty"`
+	// Reason is an optional human-readable (Chinese) rejection reason,
+	// e.g. "手機端太舊，請更新 App". The server forwards it to the phone.
+	Reason string `json:"reason,omitempty"`
 }
 
 // PhoneHello: phone -> server. First message on a phone's signaling socket;
@@ -159,6 +175,10 @@ type Register struct {
 	// verify it is pairing with the same computer whose key it saw in the QR
 	// code. It is a PUBLIC key only — never a private key.
 	HostKey string `json:"hostKey,omitempty"`
+	// ProtocolVersion is the agent's wire protocol version (1 for now).
+	// The server stores it and includes it in the phone's roster so the
+	// phone can refuse to connect to an incompatible agent.
+	ProtocolVersion int `json:"protocolVersion,omitempty"`
 }
 
 // RegisterAck: server -> agent.
@@ -185,6 +205,10 @@ type ComputerInfo struct {
 	DeviceID string `json:"deviceId"`
 	Name     string `json:"name"`
 	Online   bool   `json:"online"`
+	// ProtocolVersion is the agent's wire protocol version (0 when the
+	// agent predates the version field). The phone uses it to refuse
+	// connecting to an incompatible agent.
+	ProtocolVersion int `json:"protocolVersion,omitempty"`
 }
 
 // ErrorPayload: server -> client.

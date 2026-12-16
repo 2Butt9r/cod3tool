@@ -22,7 +22,7 @@ struct SessionScreen: View {
         self.host = host
         self.relay = relay
         self.onDisconnect = onDisconnect
-        _vm = StateObject(wrappedValue: SessionViewModel(hostId: host.id, relay: relay))
+        _vm = StateObject(wrappedValue: SessionViewModel(hostId: host.id, hostName: host.name, relay: relay))
     }
 
     var body: some View {
@@ -101,16 +101,39 @@ struct SessionScreen: View {
 
     // MARK: - Failure
 
-    private func failureView(_ message: String) -> some View {
+    private func failureView(_ info: ConnectionErrorInfo) -> some View {
         VStack(spacing: 16) {
             Image(systemName: "wifi.exclamationmark")
                 .font(.largeTitle)
                 .foregroundStyle(.orange)
-            Text(message)
+            Text(info.headline)
+                .font(.headline)
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            Button("返回") { onDisconnect() }
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(info.suggestions.enumerated()), id: \.offset) { _, suggestion in
+                    HStack(alignment: .top, spacing: 6) {
+                        Text("•")
+                            .foregroundStyle(.secondary)
+                        Text(suggestion)
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+            HStack(spacing: 12) {
+                Button {
+                    vm.retry()
+                } label: {
+                    Label("重試", systemImage: "arrow.clockwise")
+                        .frame(maxWidth: .infinity)
+                }
                 .buttonStyle(.borderedProminent)
+                Button("返回") { onDisconnect() }
+                    .buttonStyle(.bordered)
+            }
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -123,7 +146,7 @@ struct SessionScreen: View {
 final class SessionViewModel: ObservableObject {
     enum Phase: Equatable {
         case connecting
-        case failed(String)
+        case failed(ConnectionErrorInfo)
         case pickFolder
         case ready(String) // workspace root
     }
@@ -132,13 +155,15 @@ final class SessionViewModel: ObservableObject {
     @Published private(set) var picker: FolderPickerViewModel?
 
     private let hostId: String
+    private let hostName: String
     private let relay: RelayClient
     private let store = WorkspaceStore()
     private var service: SSHSessionService?
     private var started = false
 
-    init(hostId: String, relay: RelayClient) {
+    init(hostId: String, hostName: String, relay: RelayClient) {
         self.hostId = hostId
+        self.hostName = hostName
         self.relay = relay
     }
 
@@ -158,9 +183,9 @@ final class SessionViewModel: ObservableObject {
                         if case .failed(let error) = event {
                             // A relay failure after we reached a stable
                             // phase drops the session; the user goes back
-                            // to the host list.
+                            // to the host list. 人話錯誤 + 建議 + 重試。
                             if case .ready = self.phase {
-                                self.phase = .failed("連線已中斷：\(error.localizedDescription)")
+                                self.phase = .failed(ConnectionErrors.relayDropped(error, computerName: hostName))
                             }
                         }
                     }
@@ -183,9 +208,18 @@ final class SessionViewModel: ObservableObject {
                 self.phase = .pickFolder
                 picker.loadCurrent()
             } catch {
-                self.phase = .failed("連線失敗：\(error.localizedDescription)")
+                // 人話錯誤：先中文說連不上，再列具體建議。
+                self.phase = .failed(ConnectionErrors.relayFailed(error, computerName: hostName))
             }
         }
+    }
+
+    /// 重試：重跑 SSH/SFTP 建立流程。
+    func retry() {
+        disconnect()
+        started = false
+        phase = .connecting
+        start()
     }
 
     func disconnect() {

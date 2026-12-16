@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Cod3ToolAgent.Tests</RootNamespace>
+    <AssemblyName>Cod3ToolAgent.Tests</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compile the production source directly so the tests need no WinForms
+         dependencies and stay runnable offline. -->
+    <Compile Include="..\App\PairingService.cs" Link="App\PairingService.cs" />
+    <Compile Include="..\App\SshServerService.cs" Link="App\SshServerService.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="ApacheMinaSSHD.NET.Wrapper" Version="1.0.0.9" />
+  </ItemGroup>
+</Project>

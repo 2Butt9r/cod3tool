@@ -9,7 +9,8 @@
 // On submit the screen opens the signaling channel via `ConnectionManager`,
 // sends a `pairingRequest`, and shows "等電腦那邊按允許" while waiting. On
 // success it saves the pairing token (via `PairingTokenStore`); on rejection /
-// expiry it shows a Chinese reason (via `Pairing.chineseReason`) with a retry
+// expiry it shows a Chinese headline + concrete suggestions (via
+// `ConnectionErrors.pairingResult`) with a retry button.
 // path (just re-enter or re-scan).
 
 import SwiftUI
@@ -21,7 +22,7 @@ private enum PairingPhase {
     case idle
     case waiting
     case success(PairingResult)
-    case failure(String)
+    case failure(ConnectionErrorInfo)
 }
 
 struct PairingScreen: View {
@@ -141,15 +142,34 @@ struct PairingScreen: View {
                         .foregroundStyle(.secondary)
                 }
             }
-        case .failure(let message):
+        case .failure(let info):
             VStack(spacing: 12) {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 44))
                     .foregroundStyle(.red)
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                Text(info.headline)
+                    .font(.headline)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(info.suggestions.enumerated()), id: \.offset) { _, suggestion in
+                        HStack(alignment: .top, spacing: 6) {
+                            Text("•")
+                                .foregroundStyle(.secondary)
+                            Text(suggestion)
+                                .foregroundStyle(.secondary)
+                        }
+                        .font(.subheadline)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+                Button {
+                    startPairing()
+                } label: {
+                    Label("重試", systemImage: "arrow.clockwise")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
             }
         }
     }
@@ -178,7 +198,10 @@ struct PairingScreen: View {
     private func handleScanned(_ payload: String) {
         showScanner = false
         guard let info = Pairing.parseQRPayload(payload) else {
-            phase = .failure("QR 碼格式不正確，請重新掃描或手動輸入配對碼")
+            phase = .failure(ConnectionErrorInfo(
+                headline: "QR 碼格式不正確，連不上",
+                suggestions: ["請重新掃描電腦端顯示的 QR 碼", "或手動輸入 6 位配對碼再試"]
+            ))
             return
         }
         code = info.code
@@ -204,7 +227,7 @@ struct PairingScreen: View {
                 }
                 phase = .success(result)
             } else {
-                phase = .failure(Pairing.chineseReason(for: result))
+                phase = .failure(ConnectionErrors.pairingResult(result))
             }
         }
     }

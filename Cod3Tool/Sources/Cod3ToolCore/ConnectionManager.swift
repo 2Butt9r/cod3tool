@@ -13,13 +13,18 @@ public struct PairingResult: Sendable {
     public let pairingToken: String?
     public let computerDeviceId: String?
     public let reason: String?
+    /// The computer's protocol version as reported in the pairing response
+    /// (DECISIONS.md §18); nil when the computer is too old to report one.
+    public let agentProtocolVersion: Int?
 
     public init(ok: Bool, pairingToken: String? = nil,
-                computerDeviceId: String? = nil, reason: String? = nil) {
+                computerDeviceId: String? = nil, reason: String? = nil,
+                agentProtocolVersion: Int? = nil) {
         self.ok = ok
         self.pairingToken = pairingToken
         self.computerDeviceId = computerDeviceId
         self.reason = reason
+        self.agentProtocolVersion = agentProtocolVersion
     }
 }
 
@@ -50,7 +55,8 @@ public actor ConnectionManager {
             try await client.send(WireMessage(
                 type: .pairingRequest,
                 deviceId: phoneId,
-                payload: .pairingRequest(PairingRequest(phoneId: phoneId, code: code))
+                payload: .pairingRequest(PairingRequest(phoneId: phoneId, code: code,
+                                                        protocolVersion: Cod3ToolProtocol.current))
             ))
         } catch {
             await client.close()
@@ -79,8 +85,16 @@ public actor ConnectionManager {
             return PairingResult(ok: false, reason: "pairing timed out")
         }
         if case .pairingResponse(let r) = payload {
+            // Version check (DECISIONS.md §18): the pairing itself succeeded
+            // but the computer's protocol version is incompatible — refuse to
+            // connect so the UI can show "電腦端太舊，請更新電腦端".
+            if r.ok, !Cod3ToolProtocol.isCompatible(r.agentProtocolVersion) {
+                return PairingResult(ok: false, reason: "protocol incompatible",
+                                     agentProtocolVersion: r.agentProtocolVersion)
+            }
             return PairingResult(ok: r.ok, pairingToken: r.pairingToken,
-                                 computerDeviceId: r.computerDeviceId, reason: r.reason)
+                                 computerDeviceId: r.computerDeviceId, reason: r.reason,
+                                 agentProtocolVersion: r.agentProtocolVersion)
         }
         return PairingResult(ok: false, reason: "unexpected pairing response")
     }

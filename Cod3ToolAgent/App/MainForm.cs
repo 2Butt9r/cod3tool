@@ -23,6 +23,7 @@ public class MainForm : Form
     private readonly NotifyIcon _trayIcon;
 
     private string? _currentCode;
+    private string? _lastSignalingError;
     private bool _exiting;
 
     /// <summary>Creates the main window. The SSH server starts when the form loads.</summary>
@@ -152,15 +153,26 @@ public class MainForm : Form
         var body = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 1,
+            ColumnCount = 2,
             RowCount = 3,
         };
         body.RowStyles.Add(new RowStyle(SizeType.Absolute, 240f));
         body.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
         body.RowStyles.Add(new RowStyle(SizeType.Absolute, 34f));
         body.Controls.Add(pairingPanel, 0, 0);
+        body.SetColumnSpan(pairingPanel, 2);
         body.Controls.Add(_deviceList, 0, 1);
+        body.SetColumnSpan(_deviceList, 2);
         body.Controls.Add(_autoStartBox, 0, 2);
+        var checkUpdateButton = new Button
+        {
+            Text = "檢查更新",
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            Padding = new Padding(8, 0, 8, 0),
+        };
+        checkUpdateButton.Click += (_, _) => CheckForUpdates();
+        body.Controls.Add(checkUpdateButton, 1, 2);
 
         Controls.Add(_statusLabel);
         Controls.Add(_signalingStatusLabel);
@@ -187,9 +199,12 @@ public class MainForm : Form
         var trayMenu = new ContextMenuStrip();
         var showItem = new ToolStripMenuItem("顯示主視窗");
         showItem.Click += (_, _) => ShowFromTray();
+        var checkUpdateItem = new ToolStripMenuItem("檢查更新");
+        checkUpdateItem.Click += (_, _) => CheckForUpdates();
         var exitItem = new ToolStripMenuItem("離開");
         exitItem.Click += (_, _) => ExitApp();
         trayMenu.Items.Add(showItem);
+        trayMenu.Items.Add(checkUpdateItem);
         trayMenu.Items.Add(exitItem);
         _trayIcon.ContextMenuStrip = trayMenu;
         _trayIcon.DoubleClick += (_, _) => ShowFromTray();
@@ -329,6 +344,28 @@ public class MainForm : Form
             AutoStart.Disable();
     }
 
+    /// <summary>Latest release download page, opened by the 檢查更新 entry
+    /// (DECISIONS.md §18). The agent has no built-in update mechanism; the
+    /// user downloads the newest build from GitHub Releases.</summary>
+    private const string ReleasesUrl = "https://github.com/2Butt9r/Cod3Tool/releases";
+
+    private void CheckForUpdates()
+    {
+        if (IsDisposed) return;
+        BeginInvoke(() =>
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ReleasesUrl) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"無法開啟下載頁面：{ex.Message}", "Cod3Tool",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        });
+    }
+
     // ---- Signaling client events (marshalled back to the UI thread) ----
 
     private void OnSignalingConnected(string _serverUrl)
@@ -336,6 +373,7 @@ public class MainForm : Form
         if (IsDisposed) return;
         BeginInvoke(() =>
         {
+            _lastSignalingError = null;
             _signalingStatusLabel.Text = "信令：已連線";
             _signalingStatusLabel.ForeColor = Color.Green;
             BroadcastCurrentCode();
@@ -352,11 +390,22 @@ public class MainForm : Form
         });
     }
 
-    private void OnSignalingPairingRequested(string code, string phoneId)
+    private void OnSignalingPairingRequested(string code, string phoneId, int phoneProtocolVersion)
     {
         if (IsDisposed) return;
         BeginInvoke(() =>
         {
+            // Version check (DECISIONS.md §18): incompatible phone version →
+            // auto-reject with the plain-Chinese reason (forwarded to the
+            // phone) and show the same copy locally.
+            string? incompatible = ProtocolVersion.IncompatibilityMessage(phoneProtocolVersion);
+            if (incompatible is not null)
+            {
+                _ = _signaling.SendPairingDecisionAsync(code, phoneId, false, reason: incompatible);
+                _pairingStatusLabel.Text = $"已拒絕：{incompatible}";
+                MessageBox.Show(this, incompatible, "Cod3Tool 配對", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             _pairingStatusLabel.Text = "等電腦這邊按允許";
             var result = MessageBox.Show(
                 this,
@@ -378,7 +427,11 @@ public class MainForm : Form
         if (IsDisposed) return;
         BeginInvoke(() =>
         {
-            _signalingStatusLabel.Text = "信令：重新連線中…";
+            // Keep the last failure reason visible so the user sees why the
+            // relay is unreachable, not just "reconnecting".
+            _signalingStatusLabel.Text = _lastSignalingError is null
+                ? "信令：重新連線中…"
+                : $"信令：重新連線中…（{_lastSignalingError}）";
             _signalingStatusLabel.ForeColor = Color.Orange;
         });
     }
@@ -403,8 +456,9 @@ public class MainForm : Form
         if (IsDisposed) return;
         BeginInvoke(() =>
         {
+            _lastSignalingError = message;
             _signalingStatusLabel.Text = $"信令：{message}";
-            _signalingStatusLabel.ForeColor = Color.Gray;
+            _signalingStatusLabel.ForeColor = Color.Red;
         });
     }
 

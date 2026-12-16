@@ -29,8 +29,10 @@ public struct PairedDevice
 public class PairingService
 {
     private const int CodeLength = 6;
-    private static readonly TimeSpan CodeLifetime = TimeSpan.FromMinutes(5);
     private const int MaxGuesses = 5;
+    private readonly TimeSpan _codeLifetime;
+    private readonly Func<DateTimeOffset> _now;
+    private readonly string _dataDir;
 
     private readonly object _gate = new();
 
@@ -57,24 +59,40 @@ public class PairingService
     }
 
     /// <summary>Creates the service, generates the host ed25519 key pair and loads bound devices from disk.</summary>
-    public PairingService()
+    public PairingService() : this(TimeSpan.FromMinutes(5), () => DateTimeOffset.UtcNow, DefaultDataDir())
     {
+    }
+
+    /// <summary>
+    /// Creates the service with a custom code lifetime, clock and data directory.
+    /// Exposed for unit tests so code expiry can be exercised deterministically and
+    /// the on-disk key/devices are isolated from the user's real %LOCALAPPDATA%;
+    /// production uses the parameterless constructor (5-minute lifetime, wall clock,
+    /// %LOCALAPPDATA%\Cod3Tool).
+    /// </summary>
+    internal PairingService(TimeSpan codeLifetime, Func<DateTimeOffset> now, string dataDir)
+    {
+        _codeLifetime = codeLifetime;
+        _now = now;
+        _dataDir = dataDir;
         HostPublicKey = EnsureHostKey();
         LoadDevices();
     }
 
-    private static string KeyDir =>
+    private static string DefaultDataDir() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cod3Tool");
 
-    private static string KeyPath => Path.Combine(KeyDir, "device_ed25519");
+    private string KeyDir => _dataDir;
 
-    private static string PubKeyPath => Path.Combine(KeyDir, "device_ed25519.pub");
+    private string KeyPath => Path.Combine(_dataDir, "device_ed25519");
+
+    private string PubKeyPath => Path.Combine(_dataDir, "device_ed25519.pub");
 
     /// <summary>
     /// Returns the base64 ed25519 public key of this host. Reuses an existing key pair
     /// under %LOCALAPPDATA%\Cod3Tool, otherwise generates one via the system ssh-keygen.
     /// </summary>
-    private static string EnsureHostKey()
+    private string EnsureHostKey()
     {
         if (File.Exists(PubKeyPath))
             return ReadPublicKey();
@@ -120,7 +138,7 @@ public class PairingService
         return ReadPublicKey();
     }
 
-    private static string ReadPublicKey()
+    private string ReadPublicKey()
     {
         string content = File.ReadAllText(PubKeyPath).Trim();
         string[] tokens = content.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -138,7 +156,7 @@ public class PairingService
         lock (_gate)
         {
             _currentCode = code;
-            _codeCreatedAt = DateTimeOffset.UtcNow;
+            _codeCreatedAt = _now();
             _wrongGuesses = 0;
             _codeInvalidated = false;
             _pendingRequest = null;
@@ -160,7 +178,7 @@ public class PairingService
         {
             if (_currentCode is null || _codeInvalidated)
                 return false;
-            if (DateTimeOffset.UtcNow - _codeCreatedAt > CodeLifetime)
+            if (_now() - _codeCreatedAt > _codeLifetime)
             {
                 _currentCode = null;
                 return false;
@@ -233,13 +251,13 @@ public class PairingService
         lock (_gate)
         {
             var existing = _devices.FirstOrDefault(d => d.DeviceId == phoneDeviceId);
-            var updated = existing is PairedDevice e
+            var updated = existing.DeviceId == phoneDeviceId
                 ? new PairedDevice
                 {
-                    DeviceId = e.DeviceId,
-                    Name = e.Name,
-                    PairedAt = e.PairedAt,
-                    HostPublicKey = e.HostPublicKey,
+                    DeviceId = existing.DeviceId,
+                    Name = existing.Name,
+                    PairedAt = existing.PairedAt,
+                    HostPublicKey = existing.HostPublicKey,
                     Token = token,
                 }
                 : new PairedDevice
@@ -266,8 +284,7 @@ public class PairingService
         SaveDevices();
     }
 
-    private string DevicesPath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cod3Tool", "devices.json");
+    private string DevicesPath => Path.Combine(_dataDir, "devices.json");
 
     private void LoadDevices()
     {

@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -38,8 +39,10 @@ public sealed class SignalingClient : IAsyncDisposable
     /// <summary>Raised after the server acknowledged registration. Argument: server-assigned deviceId.</summary>
     public event Action<string>? Connected;
 
-    /// <summary>Raised when a phone presents a pairing code and awaits approval. Arguments: (code, phoneId).</summary>
-    public event Action<string, string>? PairingRequested;
+    /// <summary>Raised when a phone presents a pairing code and awaits approval.
+    /// Arguments: (code, phoneId, phoneProtocolVersion). The version is 0 when
+    /// the phone is too old to report one (DECISIONS.md §18).</summary>
+    public event Action<string, string, int>? PairingRequested;
 
     /// <summary>Raised when a pending pairing is decided. Arguments: (code, phoneId, "approved"|"rejected", pairingToken).</summary>
     public event Action<string, string, string, string>? PairingResult;
@@ -87,7 +90,21 @@ public sealed class SignalingClient : IAsyncDisposable
         _sessionCts.Cancel();
         _sessionCts.Dispose();
         _sessionCts = new CancellationTokenSource();
-        await TryConnectAsync(ct);
+        try
+        {
+            await TryConnectAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            // Caller cancelled; nothing to report.
+        }
+        catch (Exception ex)
+        {
+            // First attempt failed (network down, server unreachable): surface
+            // the reason so the UI never pretends we are connected. The
+            // reconnect loop keeps retrying in the background.
+            OnThread(() => ErrorReceived?.Invoke(DescribeConnectFailure(ex)));
+        }
         if (_reconnectTask is null || _reconnectTask.IsCompleted)
             // The loop follows the session token so DisconnectAsync can stop it.
             _reconnectTask = Task.Run(() => ReconnectLoopAsync(_sessionCts.Token));
@@ -133,7 +150,7 @@ public sealed class SignalingClient : IAsyncDisposable
             _connected = false;
 
             // Register must be the FIRST message on the socket.
-            await SendRawAsync(BuildMessage("register", new { register = new { name = _deviceName, os = "windows", version = ClientVersion, hostKey = HostPublicKey } }), linked.Token);
+            await SendRawAsync(BuildMessage("register", new { register = new { name = _deviceName, os = "windows", version = ClientVersion, protocolVersion = ProtocolVersion.Current, hostKey = HostPublicKey } }), linked.Token);
 
             _receiveTask = Task.Run(() => ReceiveLoopAsync(socket, linked.Token));
             _heartbeatTask = Task.Run(() => HeartbeatLoopAsync(socket, linked.Token));
@@ -209,10 +226,12 @@ public sealed class SignalingClient : IAsyncDisposable
             {
                 return;
             }
-            catch
+            catch (Exception ex)
             {
-                // Connection failed (network down, server unreachable): loop
-                // again and retry with the next backoff step.
+                // Connection failed (network down, server unreachable): tell
+                // the UI why, then loop again and retry with the next backoff
+                // step.
+                OnThread(() => ErrorReceived?.Invoke(DescribeConnectFailure(ex)));
             }
         }
     }
@@ -240,12 +259,18 @@ public sealed class SignalingClient : IAsyncDisposable
     public Task SendPairingCodeAsync(string code, int ttlSeconds = 300, CancellationToken ct = default)
         => SendRawAsync(BuildMessage("pairingCode", new { pairingCode = new { code, ttlSeconds } }), ct);
 
-    /// <summary>Sends the user's approve/reject decision for a pending pairing request.</summary>
-    public Task SendPairingDecisionAsync(string code, string phoneId, bool approved, CancellationToken ct = default)
-        => SendRawAsync(BuildMessage("pairingDecision", new
-        {
-            pairingDecision = new { code, phoneId, action = approved ? "approved" : "rejected" },
-        }), ct);
+    /// <summary>Sends the user's approve/reject decision for a pending pairing request.
+    /// The agent's protocol version is always included so the server can echo it
+    /// back to the phone (version check, DECISIONS.md §18). An optional
+    /// <paramref name="reason"/> is forwarded to the phone on reject
+    /// (e.g. the Chinese "手機端太舊，請更新 App").</summary>
+    public Task SendPairingDecisionAsync(string code, string phoneId, bool approved, string? reason = null, CancellationToken ct = default)
+    {
+        object decision = string.IsNullOrEmpty(reason)
+            ? new { code, phoneId, action = approved ? "approved" : "rejected", agentProtocolVersion = ProtocolVersion.Current }
+            : new { code, phoneId, action = approved ? "approved" : "rejected", agentProtocolVersion = ProtocolVersion.Current, reason };
+        return SendRawAsync(BuildMessage("pairingDecision", new { pairingDecision = decision }), ct);
+    }
 
     /// <summary>Sends a disconnect message, closes the socket and clears <see cref="IsConnected"/>.</summary>
     public async Task DisconnectAsync()
@@ -411,8 +436,15 @@ public sealed class SignalingClient : IAsyncDisposable
                     string phoneId = GetString(ps, "phoneId");
                     string action = GetString(ps, "action");
                     string token = GetString(ps, "pairingToken");
+                    // Phone protocol version (DECISIONS.md §18); 0 when the
+                    // phone is too old to report one.
+                    int phoneProtocolVersion = ps.ValueKind == JsonValueKind.Object
+                        && ps.TryGetProperty("phoneProtocolVersion", out var pv)
+                        && pv.ValueKind == JsonValueKind.Number
+                            ? pv.GetInt32()
+                            : 0;
                     if (action == "requested")
-                        OnThread(() => PairingRequested?.Invoke(code, phoneId));
+                        OnThread(() => PairingRequested?.Invoke(code, phoneId, phoneProtocolVersion));
                     else if (action == "approved" || action == "rejected")
                         OnThread(() => PairingResult?.Invoke(code, phoneId, action, token));
                 }
@@ -475,6 +507,32 @@ public sealed class SignalingClient : IAsyncDisposable
                 // Best effort.
             }
         });
+    }
+
+    /// <summary>
+    /// Maps a connect failure to a user-facing Chinese message so the UI can
+    /// clearly show why the relay is unreachable (never pretend we are
+    /// connected).
+    /// </summary>
+    private static string DescribeConnectFailure(Exception ex)
+    {
+        if (ex is TimeoutException)
+            return ex.Message; // already Chinese: 連線信令伺服器逾時（10 秒）
+        if (ex is WebSocketException wse)
+            return $"WebSocket 連線失敗：{wse.Message}";
+        if (ex is SocketException se)
+        {
+            return se.SocketErrorCode switch
+            {
+                SocketError.HostNotFound => "找不到伺服器網域（DNS 解析失敗），請檢查網路有沒有連上",
+                SocketError.TimedOut => "連線逾時，請檢查網路有沒有連上、或防火牆有沒有擋",
+                SocketError.ConnectionRefused => "伺服器拒絕連線，請確認中繼（FRP）有沒有在跑",
+                _ => $"網路連線失敗（{se.SocketErrorCode}）：{se.Message}",
+            };
+        }
+        if (ex is UriFormatException)
+            return "伺服器位址格式錯誤，請檢查設定";
+        return $"連線失敗：{ex.Message}";
     }
 
     private void MarkDisconnected()

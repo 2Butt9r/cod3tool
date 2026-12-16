@@ -14,7 +14,7 @@ func TestRegisterAndOnline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	s.Register("dev1", "My PC", "windows", "1.0.0")
+	s.Register("dev1", "My PC", "windows", "1.0.0", 1)
 
 	d := s.Device("dev1")
 	if d == nil {
@@ -144,7 +144,7 @@ func TestRemoveDevice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	s.Register("dev1", "My PC", "windows", "1.0.0")
+	s.Register("dev1", "My PC", "windows", "1.0.0", 1)
 	s.RemoveDevice("dev1")
 	if got := s.Device("dev1"); got != nil {
 		t.Errorf("Device(dev1) after RemoveDevice = %v, want nil", got)
@@ -251,8 +251,8 @@ func TestPersistenceRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	s1.Register("dev1", "PC One", "windows", "1.0.0")
-	s1.Register("dev2", "PC Two", "windows", "1.0.0")
+	s1.Register("dev1", "PC One", "windows", "1.0.0", 1)
+	s1.Register("dev2", "PC Two", "windows", "1.0.0", 1)
 	if err := s1.Save(); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -290,7 +290,7 @@ func TestPersistenceContainsNoSensitiveFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	s.Register("dev1", "My PC", "windows", "1.0.0")
+	s.Register("dev1", "My PC", "windows", "1.0.0", 1)
 	s.SetHostKey("dev1", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestPublicKey agent")
 	if err := s.Save(); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -312,6 +312,7 @@ func TestPersistenceContainsNoSensitiveFields(t *testing.T) {
 	allowed := map[string]bool{
 		"id": true, "name": true, "os": true, "version": true,
 		"hostKey": true, "online": true, "lastSeen": true,
+		"protocolVersion": true,
 	}
 	for k := range devices[0] {
 		if !allowed[k] {

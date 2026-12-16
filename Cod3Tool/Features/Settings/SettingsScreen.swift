@@ -37,9 +37,11 @@ struct SettingsScreen: View {
                         .foregroundStyle(.secondary)
                 }
                 Section("進階") {
-                    Text("手動 SSH 連線稍後加入")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    NavigationLink {
+                        AdvancedSettingsScreen()
+                    } label: {
+                        Label("手動 SSH 連線", systemImage: "terminal")
+                    }
                 }
             }
             .navigationTitle("設定")

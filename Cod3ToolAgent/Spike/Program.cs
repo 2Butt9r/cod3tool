@@ -20,6 +20,9 @@ for (int i = 1; i < cliArgs.Length; i++)
 }
 root = Path.GetFullPath(root);
 Directory.CreateDirectory(root);
+// Exec/shell processes spawned by MINA inherit the app CWD, so pin it to the
+// workspace jail: `git status` and friends must run inside the workspace.
+Directory.SetCurrentDirectory(root);
 string helloPath = Path.Combine(root, "hello.txt");
 if (!File.Exists(helloPath)) File.WriteAllText(helloPath, "hello from cod3tool");
 
@@ -73,37 +76,42 @@ server.setKeyPairProvider(hostKeys);
 server.SetAuthorizedKeysAuthenticator(authKeysPath);
 server.SetAuthenticationMethods(AMNetSshAuthenticationMethods.PublicKey);
 
-// SFTP subsystem: root jail to --root via the virtual filesystem factory.
-server.setFileSystemFactory(new AMNetVirtualFileSystemFactory(root));
-server.setSubsystemFactories(new AMNetSftpSubsystemFactory());
-
 // ---------------------------------------------------------------------------
-// Shell/exec via the raw MINA ProcessShellFactory.
-// AMNetSshServer inherits org.apache.sshd.server.SshServer (IKVM import), so
-// we can call the Java API directly to install a process-backed shell factory.
+// SFTP + shell/exec via the raw MINA API.
+// AMNetSshServer inherits org.apache.sshd.server.SshServer (IKVM import); the
+// underlying instance is held in a non-public field "server", and the IKVM-
+// imported Java types are public, so we install the raw MINA factories
+// directly (the wrapper has no shell API of its own).
 // ---------------------------------------------------------------------------
-// The underlying org.apache.sshd.server.SshServer is held in a non-public field
-// ("server") on AMNetSshServer; the IKVM-imported Java types are public, so we
-// can install the raw MINA ProcessShellFactory directly (the wrapper has no
-// shell API of its own).
 var rawServer = (org.apache.sshd.server.SshServer?)typeof(AMNetSshServer)
     .GetField("server", BindingFlags.Instance | BindingFlags.NonPublic)?
     .GetValue(server);
 if (rawServer is null) throw new InvalidOperationException("Could not locate underlying SshServer instance.");
 
+// SFTP subsystem: root jail to --root via the raw MINA virtual filesystem.
+rawServer.setFileSystemFactory(new org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory(java.nio.file.Paths.get(root)));
+var subsysFactories = new java.util.ArrayList();
+subsysFactories.Add(new org.apache.sshd.sftp.server.SftpSubsystemFactory());
+rawServer.setSubsystemFactories(subsysFactories);
+
 // ProcessShellFactory command elements: [0]=working dir, [1]=encoding.
-// The client's exec command string is appended, so "cmd /c" + "echo hello"
-// runs as `cmd /c echo hello` on Windows.
-var psf = new org.apache.sshd.server.shell.ProcessShellFactory();
+// The client's command string is appended, so "cmd /c" + "echo hello"
+// runs as `cmd /c echo hello` with CWD = root.
 var elements = new java.util.ArrayList();
 elements.Add(root);
 elements.Add("UTF-8");
-psf.setCommand("cmd /c", elements);
-rawServer.setShellFactory(psf);
 
-// Exec requests are routed through a CommandFactory; the MINA
-// ProcessShellCommandFactory singleton delegates to the shell factory above.
-rawServer.setCommandFactory(org.apache.sshd.server.shell.ProcessShellCommandFactory.INSTANCE);
+// Interactive shell (Terminal path): cmd /k keeps the process alive after the
+// command so the shell channel streams output (cmd /c would exit immediately).
+var shellPsf = new org.apache.sshd.server.shell.ProcessShellFactory();
+shellPsf.setCommand("cmd /k", elements);
+rawServer.setShellFactory(shellPsf);
+
+// Exec channel: MINA 2.19's CommandFactory.createCommand(session, command)
+// receives the client's command string directly, so the stock
+// ProcessShellCommandFactory works as-is (no shell-factory injection).
+// The spawned process inherits the app CWD (set to the workspace above).
+rawServer.setCommandFactory(new org.apache.sshd.server.shell.ProcessShellCommandFactory());
 
 // ---------------------------------------------------------------------------
 // Start and block until Ctrl+C

@@ -39,3 +39,25 @@ public enum Cod3ToolEndpoint {
         return comps.url!
     }
 }
+
+/// Protocol version exchanged during pairing/connection (DECISIONS.md §18).
+///
+/// Integer, starts at 1. When the peer's version is outside the supported
+/// range the clients refuse to connect and show a plain-Chinese message
+/// ("手機端太舊，請更新 App" / "電腦端太舊，請更新電腦端") instead of a
+/// generic connection failure.
+public enum Cod3ToolProtocol {
+    /// This client's protocol version.
+    public static let current = 1
+
+    /// Oldest peer protocol version this client can still talk to.
+    public static let minimumSupported = 1
+
+    /// True when `peerVersion` is compatible with this client.
+    /// `nil` (field missing) means the peer is too old to send a version at
+    /// all — incompatible.
+    public static func isCompatible(_ peerVersion: Int?) -> Bool {
+        guard let peerVersion else { return false }
+        return (minimumSupported...current).contains(peerVersion)
+    }
+}

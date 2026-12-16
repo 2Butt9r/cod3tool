@@ -2,7 +2,8 @@
 // Binds 127.0.0.1 only; the phone reaches it through the FRP relay.
 // Uses ApacheMinaSSHD.NET.Wrapper (IKVM-wrapped Apache MINA SSHD):
 // ed25519 host key, publickey auth (user "cod3"), SFTP root jail,
-// shell/exec via MINA ProcessShellFactory (cmd /c on Windows).
+// interactive shell via MINA ProcessShellFactory (cmd /k on Windows) and
+// exec via MINA ProcessShellCommandFactory (command string passed per request).
 
 using System.Diagnostics;
 using System.Reflection;
@@ -54,6 +55,9 @@ namespace Cod3ToolAgent.App
 
             Directory.CreateDirectory(RootDirectory);
             Directory.CreateDirectory(KeyDirectory);
+            // Exec/shell processes spawned by MINA inherit the app CWD, so pin
+            // it to the workspace jail: `git status` and friends must run in it.
+            Directory.SetCurrentDirectory(RootDirectory);
 
             string hostKeyPath = Path.Combine(KeyDirectory, "host_ed25519");
             string userKeyPath = Path.Combine(KeyDirectory, "user_ed25519");
@@ -79,32 +83,43 @@ namespace Cod3ToolAgent.App
             server.SetAuthorizedKeysAuthenticator(authKeysPath);
             server.SetAuthenticationMethods(AMNetSshAuthenticationMethods.PublicKey);
 
-            // SFTP subsystem: root jail to RootDirectory via the virtual filesystem factory.
-            server.setFileSystemFactory(new AMNetVirtualFileSystemFactory(RootDirectory));
-            server.setSubsystemFactories(new AMNetSftpSubsystemFactory());
-
-            // Shell/exec via the raw MINA ProcessShellFactory.
-            // AMNetSshServer inherits org.apache.sshd.server.SshServer (IKVM import);
-            // the underlying instance is held in a non-public field "server".
+            // SFTP + shell/exec via the raw MINA API.
+            // AMNetSshServer inherits org.apache.sshd.server.SshServer (IKVM
+            // import); the underlying instance is held in a non-public field
+            // "server", and the IKVM-imported Java types are public, so we
+            // install the raw MINA factories directly.
             var rawServer = (org.apache.sshd.server.SshServer?)typeof(AMNetSshServer)
                 .GetField("server", BindingFlags.Instance | BindingFlags.NonPublic)?
                 .GetValue(server);
             if (rawServer is null)
                 throw new InvalidOperationException("Could not locate underlying SshServer instance.");
 
+            // SFTP subsystem: root jail to RootDirectory via the raw MINA virtual filesystem.
+            rawServer.setFileSystemFactory(new org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory(java.nio.file.Paths.get(RootDirectory)));
+            var subsysFactories = new java.util.ArrayList();
+            subsysFactories.Add(new org.apache.sshd.sftp.server.SftpSubsystemFactory());
+            rawServer.setSubsystemFactories(subsysFactories);
+
             // ProcessShellFactory command elements: [0]=working dir, [1]=encoding.
-            // The client's exec command string is appended, so "cmd /c" + "echo hello"
-            // runs as `cmd /c echo hello` on Windows.
-            var psf = new org.apache.sshd.server.shell.ProcessShellFactory();
+            // The client's command string is appended, so "cmd /k" + "echo hello"
+            // runs as `cmd /k echo hello` with CWD = RootDirectory.
             var elements = new java.util.ArrayList();
             elements.Add(RootDirectory);
             elements.Add("UTF-8");
-            psf.setCommand("cmd /c", elements);
-            rawServer.setShellFactory(psf);
 
-            // Exec requests route through the MINA ProcessShellCommandFactory singleton,
-            // which delegates to the shell factory above.
-            rawServer.setCommandFactory(org.apache.sshd.server.shell.ProcessShellCommandFactory.INSTANCE);
+            // Interactive shell (phone Terminal path): cmd /k keeps the process
+            // alive after the command so the shell channel streams output
+            // (cmd /c would exit immediately).
+            var shellPsf = new org.apache.sshd.server.shell.ProcessShellFactory();
+            shellPsf.setCommand("cmd /k", elements);
+            rawServer.setShellFactory(shellPsf);
+
+            // Exec channel: MINA 2.19's CommandFactory.createCommand(session,
+            // command) receives the client's command string directly, so the
+            // stock ProcessShellCommandFactory works as-is (no shell-factory
+            // injection). The spawned process inherits the app CWD, which is
+            // pinned to the workspace above.
+            rawServer.setCommandFactory(new org.apache.sshd.server.shell.ProcessShellCommandFactory());
 
             server.Start();
             if (!server.IsStarted())

@@ -16,6 +16,7 @@ struct HostsScreen: View {
     @State private var showPairing = false
     @State private var showSettings = false
     @State private var unbindTarget: Host?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -79,15 +80,34 @@ struct HostsScreen: View {
         }
         .overlay(alignment: .top) {
             if let banner = vm.banner {
-                Text(banner)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 4)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(banner)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach(Array((vm.bannerSuggestions ?? []).enumerated()), id: \.offset) { _, suggestion in
+                        Text("• \(suggestion)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 4)
             }
         }
         .onAppear { vm.connect() }
         .onDisappear { vm.disconnect() }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                vm.appEnteredForeground()
+            case .background:
+                vm.appEnteredBackground()
+            default:
+                break
+            }
+        }
     }
 
     // MARK: - Empty state
@@ -110,7 +130,7 @@ struct HostsScreen: View {
             ForEach(vm.hosts) { host in
                 HostRow(
                     host: host,
-                    isConnecting: vm.connectingHostId == host.id,
+                    isConnecting: vm.connectingHostId == host.id || vm.reconnectingHostId == host.id,
                     isConnected: vm.connectedHostId == host.id,
                     onDisconnect: { vm.disconnectRelay(hostId: host.id) }
                 )
@@ -143,9 +163,30 @@ struct HostsScreen: View {
             .padding(.horizontal)
             .padding(.vertical, 6)
         case .connected:
-            HStack(spacing: 6) {
-                Circle().fill(.green).frame(width: 8, height: 8)
-                Text("已連線到伺服器")
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Circle().fill(.green).frame(width: 8, height: 8)
+                    Text("已連線到伺服器")
+                }
+                if let hint = vm.reconnectHint {
+                    Text(hint)
+                        .font(.caption2)
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal)
+            .padding(.vertical, 6)
+        case .reconnecting:
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    ProgressView()
+                    Text("重新連線中")
+                }
+                if let hint = vm.reconnectHint {
+                    Text(hint)
+                        .font(.caption2)
+                }
             }
             .font(.footnote)
             .foregroundStyle(.secondary)

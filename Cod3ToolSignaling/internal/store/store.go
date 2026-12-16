@@ -30,6 +30,9 @@ type Device struct {
 	HostKey  string    `json:"hostKey,omitempty"`
 	Online   bool      `json:"online"`
 	LastSeen time.Time `json:"lastSeen"`
+	// ProtocolVersion is the agent's wire protocol version (0 when the
+	// agent predates the version field). Surfaced in the phone's roster.
+	ProtocolVersion int `json:"protocolVersion,omitempty"`
 }
 
 // PairingCode is a pending 6-digit code offered by an agent.
@@ -174,7 +177,7 @@ func (s *Store) Save() error {
 }
 
 // Register upserts a device and marks it online.
-func (s *Store) Register(id, name, os, version string) *Device {
+func (s *Store) Register(id, name, os, version string, protocolVersion int) *Device {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d, ok := s.devices[id]
@@ -185,6 +188,7 @@ func (s *Store) Register(id, name, os, version string) *Device {
 	d.Name = name
 	d.OS = os
 	d.Version = version
+	d.ProtocolVersion = protocolVersion
 	d.Online = true
 	d.LastSeen = time.Now()
 	return d

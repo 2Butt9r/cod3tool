@@ -119,6 +119,8 @@ public enum Pairing {
             return "嘗試次數過多，請在電腦端重新產生配對碼"
         case "pairing timed out":
             return "等待配對結果逾時，請重試"
+        case "protocol incompatible":
+            return "電腦端太舊，請更新電腦端"
         case .some(let reason):
             return "配對失敗：\(reason)"
         case nil:

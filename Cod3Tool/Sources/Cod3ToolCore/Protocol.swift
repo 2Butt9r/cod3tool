@@ -161,9 +161,13 @@ public struct WireMessage: Codable, Sendable, Equatable {
 public struct PairingRequest: Codable, Sendable, Equatable {
     public let phoneId: String
     public let code: String
-    public init(phoneId: String, code: String) {
+    /// This phone's protocol version (DECISIONS.md §18). Optional so a peer
+    /// that never sends one still decodes (missing = too old).
+    public let protocolVersion: Int?
+    public init(phoneId: String, code: String, protocolVersion: Int? = nil) {
         self.phoneId = phoneId
         self.code = code
+        self.protocolVersion = protocolVersion
     }
 }
 
@@ -176,11 +180,16 @@ public struct PairingResponse: Codable, Sendable, Equatable {
     public let computerDeviceId: String?
     /// Present on failure: human-readable reason.
     public let reason: String?
-    public init(ok: Bool, pairingToken: String? = nil, computerDeviceId: String? = nil, reason: String? = nil) {
+    /// The computer's protocol version (DECISIONS.md §18); nil when the
+    /// computer is too old to report one.
+    public let agentProtocolVersion: Int?
+    public init(ok: Bool, pairingToken: String? = nil, computerDeviceId: String? = nil,
+                reason: String? = nil, agentProtocolVersion: Int? = nil) {
         self.ok = ok
         self.pairingToken = pairingToken
         self.computerDeviceId = computerDeviceId
         self.reason = reason
+        self.agentProtocolVersion = agentProtocolVersion
     }
 }
 
@@ -202,16 +211,21 @@ public struct PairingStatus: Codable, Sendable, Equatable {
     public let action: Action
     /// Present on approved: the relay token issued for this pairing.
     public let pairingToken: String?
+    /// The phone's protocol version (DECISIONS.md §18); nil when the phone
+    /// is too old to report one.
+    public let phoneProtocolVersion: Int?
     public enum Action: String, Codable, Sendable {
         case requested  // a phone asked to pair
         case approved   // pairing succeeded, relay token issued
         case rejected   // pairing failed / expired
     }
-    public init(code: String, phoneId: String, action: Action, pairingToken: String? = nil) {
+    public init(code: String, phoneId: String, action: Action, pairingToken: String? = nil,
+                phoneProtocolVersion: Int? = nil) {
         self.code = code
         self.phoneId = phoneId
         self.action = action
         self.pairingToken = pairingToken
+        self.phoneProtocolVersion = phoneProtocolVersion
     }
 }
 
@@ -220,14 +234,18 @@ public struct PairingDecision: Codable, Sendable, Equatable {
     public let code: String
     public let phoneId: String
     public let action: Action
+    /// Present on reject: human-readable reason forwarded to the phone
+    /// (e.g. the Chinese "手機端太舊，請更新 App", DECISIONS.md §18).
+    public let reason: String?
     public enum Action: String, Codable, Sendable {
         case approved
         case rejected
     }
-    public init(code: String, phoneId: String, action: Action) {
+    public init(code: String, phoneId: String, action: Action, reason: String? = nil) {
         self.code = code
         self.phoneId = phoneId
         self.action = action
+        self.reason = reason
     }
 }
 
@@ -239,11 +257,16 @@ public struct Register: Codable, Sendable, Equatable {
     /// The agent's SSH host public key (OpenSSH format, e.g.
     /// "ssh-ed25519 AAAA... agent"). Public key only — never a private key.
     public let hostKey: String?
-    public init(name: String, os: String, version: String, hostKey: String? = nil) {
+    /// The agent's protocol version (DECISIONS.md §18); nil when the agent
+    /// is too old to report one.
+    public let protocolVersion: Int?
+    public init(name: String, os: String, version: String, hostKey: String? = nil,
+                protocolVersion: Int? = nil) {
         self.name = name
         self.os = os
         self.version = version
         self.hostKey = hostKey
+        self.protocolVersion = protocolVersion
     }
 }
 
@@ -278,10 +301,14 @@ public struct ComputerInfo: Codable, Sendable, Equatable {
     public let deviceId: String
     public let name: String
     public let online: Bool
-    public init(deviceId: String, name: String, online: Bool) {
+    /// The computer's protocol version (DECISIONS.md §18); nil when the
+    /// computer is too old to report one.
+    public let protocolVersion: Int?
+    public init(deviceId: String, name: String, online: Bool, protocolVersion: Int? = nil) {
         self.deviceId = deviceId
         self.name = name
         self.online = online
+        self.protocolVersion = protocolVersion
     }
 }
 

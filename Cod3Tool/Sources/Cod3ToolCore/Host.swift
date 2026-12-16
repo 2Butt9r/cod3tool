@@ -10,15 +10,19 @@ public struct Host: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var name: String
     public var os: String
     public var version: String
+    /// The computer's protocol version from the roster (DECISIONS.md §18);
+    /// nil when the computer is too old to report one.
+    public var protocolVersion: Int?
     public var lastSeen: Date?
     public var online: Bool
 
     public init(id: String, name: String, os: String = "", version: String = "",
-                lastSeen: Date? = nil, online: Bool = false) {
+                protocolVersion: Int? = nil, lastSeen: Date? = nil, online: Bool = false) {
         self.id = id
         self.name = name
         self.os = os
         self.version = version
+        self.protocolVersion = protocolVersion
         self.lastSeen = lastSeen
         self.online = online
     }
