@@ -9,6 +9,9 @@
 // All user-facing errors are in Chinese (繁體中文) per rules.md.
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Events surfaced to the app from the signaling connection.
 public enum SignalingEvent: Sendable {
@@ -50,11 +53,14 @@ public actor SignalingClient {
         let t = session.webSocketTask(with: url)
         self.task = t
         #if canImport(FoundationNetworking)
-        t.run()
+        // swift-corelibs-foundation (Linux) has no URLSessionWebSocketTask.run();
+        // resume() starts the task. Control messages (.ping) are also unavailable
+        // there, so use the sendPing completion instead.
+        t.resume()
         // Initial ping confirms the connection is usable; success surfaces
         // as .opened, failure as .failed (URLSessionWebSocketTask has no
         // open callback).
-        t.send(.ping) { [weak self] error in
+        t.sendPing { [weak self] error in
             if let error {
                 let sigErr = SignalingError.connectionFailed(
                     Self.chineseDescription(for: error)

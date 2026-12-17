@@ -46,7 +46,7 @@ public actor ConnectionManager {
         self.signaling = client
         pairingFailed = false
 
-        await client.onEvent = { [weak self] event in
+        await client.setOnEvent { [weak self] event in
             Task { await self?.handleEvent(event) }
         }
         await client.connect()

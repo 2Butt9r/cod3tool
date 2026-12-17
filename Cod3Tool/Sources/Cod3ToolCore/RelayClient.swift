@@ -48,14 +48,15 @@ public actor RelayClient {
         let t = session.webSocketTask(with: url)
         self.task = t
         #if canImport(FoundationNetworking)
-        t.run()
-        // Initial ping confirms the connection; a successful send is what we
-        // surface as .opened (URLSessionWebSocketTask has no open callback).
-        t.send(.ping) { [weak self] error in
+        // swift-corelibs-foundation (Linux) has no URLSessionWebSocketTask.run();
+        // resume() starts the task. Control messages (.ping) are also unavailable
+        // there, so use the sendPing completion instead.
+        t.resume()
+        t.sendPing { [weak self] error in
             if let error {
-                Task { await self?.onEvent(.failed(error)) }
+                Task { await self?.emit(.failed(error)) }
             } else {
-                Task { await self?.onEvent(.opened) }
+                Task { await self?.emit(.opened) }
             }
         }
         #else
