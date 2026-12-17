@@ -45,7 +45,7 @@ packages:
   # because the app target imports it.)
   swift-crypto:
     url: https://github.com/apple/swift-crypto
-    from: "2.3.0"
+    from: "3.0.0"
 
 targets:
   Cod3ToolApp:
