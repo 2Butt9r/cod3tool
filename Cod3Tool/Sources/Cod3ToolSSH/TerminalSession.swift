@@ -44,7 +44,9 @@
 
 import Foundation
 import NIOCore
+import NIOEmbedded
 import NIOSSH
+import Crypto
 import Cod3ToolCore
 
 // MARK: - TerminalSession
@@ -690,7 +692,7 @@ private final class TerminalSerialExecutor: @unchecked Sendable {
 
     /// Run a closure serialized with all other queued work, returning its
     /// result. The body must not call back into this executor.
-    func run<T: Sendable>(_ body: () throws -> T) async rethrows -> T {
+    func run<T>(_ body: () throws -> T) async rethrows -> T {
         try await withCheckedThrowingContinuation { continuation in
             self.queue {
                 do {

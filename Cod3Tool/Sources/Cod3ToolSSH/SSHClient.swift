@@ -31,7 +31,9 @@
 
 import Foundation
 import NIOCore
+import NIOEmbedded
 import NIOSSH
+import Crypto
 import Cod3ToolCore
 
 // MARK: - Public types

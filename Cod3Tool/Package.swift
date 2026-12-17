@@ -33,7 +33,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-nio-ssh.git", from: "0.15.0"),
-        .package(url: "https://github.com/apple/swift-nio.git", from: "2.60.0")
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.60.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0")
     ],
     targets: [
         .target(
@@ -45,7 +46,9 @@ let package = Package(
             dependencies: [
                 "Cod3ToolCore",
                 .product(name: "NIOSSH", package: "swift-nio-ssh"),
-                .product(name: "NIOCore", package: "swift-nio")
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOEmbedded", package: "swift-nio"),
+                .product(name: "Crypto", package: "swift-crypto")
             ]
         ),
         .executableTarget(
