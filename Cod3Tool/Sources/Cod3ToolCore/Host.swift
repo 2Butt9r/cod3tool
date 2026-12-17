@@ -38,7 +38,12 @@ public protocol HostStore: Sendable {
 }
 
 /// In-memory store (used by tests and as a fallback).
-public actor MemoryHostStore: HostStore {
+/// A final class with a lock instead of an actor: the HostStore protocol is
+/// synchronous, and an actor's isolated members cannot satisfy a nonisolated
+/// protocol without crossing isolation (Swift 6 error). Callers may still
+/// `await` these methods harmlessly.
+public final class MemoryHostStore: HostStore, @unchecked Sendable {
+    private let lock = NSLock()
     private var hosts: [String: Host] = [:]
 
     public init(existing: [Host] = []) {
@@ -46,18 +51,22 @@ public actor MemoryHostStore: HostStore {
     }
 
     public func load() throws -> [Host] {
+        lock.lock(); defer { lock.unlock() }
         return Array(hosts.values).sorted { $0.name < $1.name }
     }
 
     public func save(_ hosts: [Host]) throws {
+        lock.lock(); defer { lock.unlock() }
         self.hosts = Dictionary(uniqueKeysWithValues: hosts.map { ($0.id, $0) })
     }
 
     public func upsert(_ host: Host) throws {
+        lock.lock(); defer { lock.unlock() }
         hosts[host.id] = host
     }
 
     public func remove(id: String) throws {
+        lock.lock(); defer { lock.unlock() }
         hosts[id] = nil
     }
 }
