@@ -27,7 +27,7 @@ jobs:
         run: xcrun simctl list devices available
       - name: Run unit tests (simulator)
         working-directory: Cod3Tool
-        run: xcodebuild test -project Cod3Tool.xcodeproj -scheme Cod3ToolApp -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO
+        run: xcodebuild test -project Cod3Tool.xcodeproj -scheme Cod3ToolApp -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO -skipPackagePluginValidation
   build-ipa:
     needs: test
     runs-on: macos-26-intel
@@ -40,7 +40,7 @@ jobs:
         run: xcodegen generate
       - name: Build for testing (unsigned)
         working-directory: Cod3Tool
-        run: xcodebuild build-for-testing -project Cod3Tool.xcodeproj -scheme Cod3ToolApp -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO -derivedDataPath DerivedData
+        run: xcodebuild build-for-testing -project Cod3Tool.xcodeproj -scheme Cod3ToolApp -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO -derivedDataPath DerivedData -skipPackagePluginValidation
       - name: Package unsigned IPA
         working-directory: Cod3Tool
         run: |
