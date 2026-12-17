@@ -115,7 +115,7 @@ public final class TCPTransport: Transport, @unchecked Sendable {
             #elseif canImport(Glibc)
             _ = SwiftGlibc.close(fd)
             #else
-            _ = close(fd)
+            _ = Darwin.close(fd)
             #endif
         }
     }
@@ -139,7 +139,7 @@ public final class TCPTransport: Transport, @unchecked Sendable {
             // compare as Int64 to avoid a signed/unsigned mix error.
             let n = Int64(SwiftGlibc.recv(fd, &buffer, bufferSize, 0))
             #else
-            let n = recv(fd, &buffer, bufferSize, 0)
+            let n = Darwin.recv(fd, &buffer, bufferSize, 0)
             #endif
             if n <= 0 { break } // peer closed or error
             let chunk = Data(buffer[0..<Int(n)])
@@ -179,7 +179,8 @@ public final class TCPTransport: Transport, @unchecked Sendable {
                 hints.deallocate()
             }
             hints.pointee.ai_family = AF_INET
-            hints.pointee.ai_socktype = Int32(SOCK_STREAM)
+            // SOCK_STREAM is an opaque __socket_type on Linux Glibc; value is 1.
+            hints.pointee.ai_socktype = 1
             let status = getaddrinfo(host, String(port), hints, out)
             guard status == 0, let info = out.pointee else {
                 throw TransportError.dnsFailure
@@ -195,7 +196,8 @@ public final class TCPTransport: Transport, @unchecked Sendable {
         let fd32: Int32
         #if canImport(Glibc)
         // On Linux socket() returns __socket_type (UInt32); convert to Int32 fd.
-        fd32 = Int32(SwiftGlibc.socket(AF_INET, Int32(SOCK_STREAM), 0))
+        // SOCK_STREAM is an opaque __socket_type on Linux Glibc; value is 1.
+        fd32 = Int32(SwiftGlibc.socket(AF_INET, 1, 0))
         #else
         fd32 = socket(AF_INET, SOCK_STREAM, 0)
         #endif
@@ -208,7 +210,7 @@ public final class TCPTransport: Transport, @unchecked Sendable {
                 // qualify the global C function explicitly.
                 SwiftGlibc.connect(fd32, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
                 #else
-                connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                Darwin.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
                 #endif
             }
         }
@@ -216,7 +218,7 @@ public final class TCPTransport: Transport, @unchecked Sendable {
             #if canImport(Glibc)
             _ = SwiftGlibc.close(fd32)
             #else
-            _ = close(fd)
+            _ = Darwin.close(fd)
             #endif
             throw TransportError.connectionRefused
         }
@@ -233,7 +235,7 @@ public final class TCPTransport: Transport, @unchecked Sendable {
             #if canImport(Glibc)
             return SwiftGlibc.send(fd, base, raw.count, 0)
             #else
-            return send(fd, base, raw.count, 0)
+            return Darwin.send(fd, base, raw.count, 0)
             #endif
         }
         if sent < 0 {
