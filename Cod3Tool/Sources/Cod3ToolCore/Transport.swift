@@ -210,7 +210,7 @@ public final class TCPTransport: Transport, @unchecked Sendable {
                 // qualify the global C function explicitly.
                 SwiftGlibc.connect(fd32, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
                 #else
-                Darwin.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                Darwin.connect(fd32, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
                 #endif
             }
         }
@@ -218,7 +218,7 @@ public final class TCPTransport: Transport, @unchecked Sendable {
             #if canImport(Glibc)
             _ = SwiftGlibc.close(fd32)
             #else
-            _ = Darwin.close(fd)
+            _ = Darwin.close(fd32)
             #endif
             throw TransportError.connectionRefused
         }

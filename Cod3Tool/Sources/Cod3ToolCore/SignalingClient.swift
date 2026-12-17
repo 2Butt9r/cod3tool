@@ -164,10 +164,6 @@ public actor SignalingClient {
                 return "無法連線到伺服器，請確認電腦端有沒有在跑"
             case .resourceUnavailable:
                 return "伺服器暫時無法連線，請稍後重試"
-            #if canImport(Darwin)
-            case .tlsConnectError:
-                return "安全連線失敗，請檢查網路或稍後重試"
-            #endif
             default:
                 return "連線失敗（錯誤碼 \(urlError.code.rawValue)），請檢查網路後重試"
             }
