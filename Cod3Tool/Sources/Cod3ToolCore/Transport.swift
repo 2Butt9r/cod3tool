@@ -179,7 +179,7 @@ public final class TCPTransport: Transport, @unchecked Sendable {
                 hints.deallocate()
             }
             hints.pointee.ai_family = AF_INET
-            hints.pointee.ai_socktype = SOCK_STREAM
+            hints.pointee.ai_socktype = Int32(SOCK_STREAM)
             let status = getaddrinfo(host, String(port), hints, out)
             guard status == 0, let info = out.pointee else {
                 throw TransportError.dnsFailure
@@ -195,7 +195,7 @@ public final class TCPTransport: Transport, @unchecked Sendable {
         let fd32: Int32
         #if canImport(Glibc)
         // On Linux socket() returns __socket_type (UInt32); convert to Int32 fd.
-        fd32 = Int32(SwiftGlibc.socket(AF_INET, SOCK_STREAM, 0))
+        fd32 = Int32(SwiftGlibc.socket(AF_INET, Int32(SOCK_STREAM), 0))
         #else
         fd32 = socket(AF_INET, SOCK_STREAM, 0)
         #endif
