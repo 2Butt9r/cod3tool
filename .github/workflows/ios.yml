@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
@@ -28,7 +28,7 @@ jobs:
         run: xcodebuild test -project Cod3Tool.xcodeproj -scheme Cod3ToolApp -destination 'platform=iOS Simulator,name=iPhone 16' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO
   build-ipa:
     needs: test
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
