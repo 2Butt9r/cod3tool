@@ -135,7 +135,8 @@ public actor SignalingClient {
     /// Close the connection cleanly.
     public func close(code: URLSessionWebSocketTask.CloseCode = .normalClosure, reason: String? = nil) {
         #if canImport(FoundationNetworking)
-        task?.cancel(with: code, reason: reason)
+        // swift-corelibs-foundation expects the close reason as Data, not String.
+        task?.cancel(with: code, reason: reason?.data(using: .utf8))
         #else
         task?.cancel(withCloseCode: code, preservingFailure: nil)
         #endif
@@ -170,8 +171,10 @@ public actor SignalingClient {
                 return "無法連線到伺服器，請確認電腦端有沒有在跑"
             case .resourceUnavailable:
                 return "伺服器暫時無法連線，請稍後重試"
+            #if !canImport(FoundationNetworking)
             case .tlsConnectError:
                 return "安全連線失敗，請檢查網路或稍後重試"
+            #endif
             default:
                 return "連線失敗（錯誤碼 \(urlError.code.rawValue)），請檢查網路後重試"
             }

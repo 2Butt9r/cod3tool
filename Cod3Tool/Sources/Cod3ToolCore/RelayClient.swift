@@ -102,7 +102,8 @@ public actor RelayClient {
 
     public func close(code: URLSessionWebSocketTask.CloseCode = .normalClosure, reason: String? = nil) {
         #if canImport(FoundationNetworking)
-        task?.cancel(with: code, reason: reason)
+        // swift-corelibs-foundation expects the close reason as Data, not String.
+        task?.cancel(with: code, reason: reason?.data(using: .utf8))
         #else
         task?.cancel(withCloseCode: code, preservingFailure: nil)
         #endif
