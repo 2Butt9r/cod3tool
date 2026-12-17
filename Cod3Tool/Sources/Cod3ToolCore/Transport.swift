@@ -134,9 +134,15 @@ public final class TCPTransport: Transport, @unchecked Sendable {
             fatalError("TCPTransport is not implemented on Windows yet")
             #else
             var buffer = [UInt8](repeating: 0, count: bufferSize)
+            #if canImport(Glibc)
+            // recv returns __ssize_t (UInt64) on swift-corelibs-foundation;
+            // compare as Int64 to avoid a signed/unsigned mix error.
+            let n = Int64(SwiftGlibc.recv(fd, &buffer, bufferSize, 0))
+            #else
             let n = recv(fd, &buffer, bufferSize, 0)
+            #endif
             if n <= 0 { break } // peer closed or error
-            let chunk = Data(buffer[0..<n])
+            let chunk = Data(buffer[0..<Int(n)])
             onChunk?(chunk)
             #endif
         }
@@ -186,15 +192,21 @@ public final class TCPTransport: Transport, @unchecked Sendable {
             memcpy(&addr, src, len)
         }
 
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw TransportError.socketSetupFailed }
+        let fd32: Int32
+        #if canImport(Glibc)
+        // On Linux socket() returns __socket_type (UInt32); convert to Int32 fd.
+        fd32 = Int32(SwiftGlibc.socket(AF_INET, SOCK_STREAM, 0))
+        #else
+        fd32 = socket(AF_INET, SOCK_STREAM, 0)
+        #endif
+        guard fd32 >= 0 else { throw TransportError.socketSetupFailed }
 
         let status = withUnsafePointer(to: &addr) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
                 #if canImport(Glibc)
                 // On Linux the bare name resolves to a SwiftGlibc instance method;
                 // qualify the global C function explicitly.
-                SwiftGlibc.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                SwiftGlibc.connect(fd32, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
                 #else
                 connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
                 #endif
@@ -202,13 +214,13 @@ public final class TCPTransport: Transport, @unchecked Sendable {
         }
         if status != 0 {
             #if canImport(Glibc)
-            _ = SwiftGlibc.close(fd)
+            _ = SwiftGlibc.close(fd32)
             #else
             _ = close(fd)
             #endif
             throw TransportError.connectionRefused
         }
-        return fd
+        return fd32
         #endif
     }
 
