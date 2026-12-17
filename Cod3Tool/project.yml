@@ -50,7 +50,7 @@ packages:
 targets:
   Cod3ToolApp:
     type: application
-    platform: [iOS]
+    platform: iOS
     sources:
       - path: App
         excludes: ["**/.gitkeep"]
@@ -89,7 +89,7 @@ targets:
 
   Cod3ToolAppTests:
     type: bundle.unit-test
-    platform: [iOS]
+    platform: iOS
     sources:
       - ../Tests/Cod3ToolAppTests
     dependencies:
@@ -106,7 +106,7 @@ targets:
 
   Cod3ToolAppUITests:
     type: bundle.ui-testing
-    platform: [iOS]
+    platform: iOS
     sources:
       - ../Tests/Cod3ToolAppUITests
     dependencies:
