@@ -23,9 +23,11 @@ jobs:
       - name: Generate project
         working-directory: Cod3Tool
         run: xcodegen generate
+      - name: List available simulators
+        run: xcrun simctl list devices available
       - name: Run unit tests (simulator)
         working-directory: Cod3Tool
-        run: xcodebuild test -project Cod3Tool.xcodeproj -scheme Cod3ToolApp -destination 'platform=iOS Simulator,name=iPhone 16' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO
+        run: xcodebuild test -project Cod3Tool.xcodeproj -scheme Cod3ToolApp -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO
   build-ipa:
     needs: test
     runs-on: macos-26-intel
