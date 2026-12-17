@@ -93,8 +93,8 @@ public final class TCPTransport: Transport, @unchecked Sendable {
     }
 
     public func send(_ data: Data) async throws {
-        let fd = lock.lock()
-        let f = fd
+        lock.lock()
+        let f = self.fd
         lock.unlock()
         guard f >= 0 else { throw TransportError.notConnected }
         try await Task.detached(priority: .userInitiated) {
@@ -103,14 +103,18 @@ public final class TCPTransport: Transport, @unchecked Sendable {
     }
 
     public func close() async {
-        let f = lock.lock()
+        lock.lock()
         let fd = self.fd
         self.fd = -1
         lock.unlock()
         readTask?.cancel()
         readTask = nil
         if fd >= 0 {
-            #if !os(Windows)
+            #if os(Windows)
+            // No-op: TCPTransport is not implemented on Windows yet.
+            #elseif canImport(Glibc)
+            _ = SwiftGlibc.close(fd)
+            #else
             _ = close(fd)
             #endif
         }
@@ -151,31 +155,35 @@ public final class TCPTransport: Transport, @unchecked Sendable {
         addr.sin_port = port.bigEndian
 
         var resolved = false
-        if let ip = inet_addr(host) {
-            addr.sin_addr = in_addr(s_addr: ip)
+        // inet_addr returns in_addr_t (UInt32), not Optional; INADDR_NONE marks failure.
+        let ip = inet_addr(host)
+        if ip != 0xFFFFFFFF {
+            addr.sin_addr.s_addr = ip
             resolved = true
         }
         if !resolved {
-            guard let hints = malloc(MemoryLayout<addrinfo>.size),
-                  let out = malloc(MemoryLayout<addrinfo>.size)
-            else { throw TransportError.socketSetupFailed }
+            let hints = UnsafeMutablePointer<addrinfo>.allocate(capacity: 1)
+            hints.initialize(to: addrinfo())
+            let out = UnsafeMutablePointer<UnsafeMutablePointer<addrinfo>?>.allocate(capacity: 1)
+            out.initialize(to: nil)
             defer {
-                free(hints)
-                free(out)
+                out.deinitialize(count: 1)
+                out.deallocate()
+                hints.deinitialize(count: 1)
+                hints.deallocate()
             }
-            hints.pointee = addrinfo()
             hints.pointee.ai_family = AF_INET
             hints.pointee.ai_socktype = SOCK_STREAM
             let status = getaddrinfo(host, String(port), hints, out)
-            guard status == 0, let info = out.pointee.ai_next else {
+            guard status == 0, let info = out.pointee else {
                 throw TransportError.dnsFailure
             }
+            defer { freeaddrinfo(info) }
             let len = Int(info.pointee.ai_addrlen)
-            let sockAddr = info.pointee.ai_addr!
-            withUnsafeBytes(of: sockAddr) { raw in
-                let bytes = raw.bindMemory(to: UInt8.self)
-                memcpy(&addr, bytes.baseAddress, len)
+            guard let src = info.pointee.ai_addr else {
+                throw TransportError.dnsFailure
             }
+            memcpy(&addr, src, len)
         }
 
         let fd = socket(AF_INET, SOCK_STREAM, 0)
@@ -193,7 +201,11 @@ public final class TCPTransport: Transport, @unchecked Sendable {
             }
         }
         if status != 0 {
+            #if canImport(Glibc)
+            _ = SwiftGlibc.close(fd)
+            #else
             _ = close(fd)
+            #endif
             throw TransportError.connectionRefused
         }
         return fd
