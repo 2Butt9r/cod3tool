@@ -134,21 +134,14 @@ public actor SignalingClient {
 
     /// Close the connection cleanly.
     public func close(code: URLSessionWebSocketTask.CloseCode = .normalClosure, reason: String? = nil) {
-        #if canImport(FoundationNetworking)
-        // swift-corelibs-foundation expects the close reason as Data, not String.
+        // Both Apple Darwin and swift-corelibs-foundation use cancel(with:reason:);
+        // the close reason is Data, not String.
         task?.cancel(with: code, reason: reason?.data(using: .utf8))
-        #else
-        task?.cancel(withCloseCode: code, preservingFailure: nil)
-        #endif
         teardown()
     }
 
     private func teardown() {
-        #if canImport(FoundationNetworking)
         task?.cancel(with: .abnormalClosure, reason: nil)
-        #else
-        task?.cancel(withCloseCode: .abnormalClosure, preservingFailure: nil)
-        #endif
         task = nil
         receiving = false
     }

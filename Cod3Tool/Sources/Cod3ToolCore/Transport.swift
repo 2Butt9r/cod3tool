@@ -183,7 +183,13 @@ public final class TCPTransport: Transport, @unchecked Sendable {
 
         let status = withUnsafePointer(to: &addr) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                #if canImport(Glibc)
+                // On Linux the bare name resolves to a SwiftGlibc instance method;
+                // qualify the global C function explicitly.
+                SwiftGlibc.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                #else
                 connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                #endif
             }
         }
         if status != 0 {
@@ -200,7 +206,11 @@ public final class TCPTransport: Transport, @unchecked Sendable {
         #else
         let sent = data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Int in
             guard let base = raw.baseAddress else { return 0 }
+            #if canImport(Glibc)
+            return SwiftGlibc.send(fd, base, raw.count, 0)
+            #else
             return send(fd, base, raw.count, 0)
+            #endif
         }
         if sent < 0 {
             throw TransportError.sendFailed
