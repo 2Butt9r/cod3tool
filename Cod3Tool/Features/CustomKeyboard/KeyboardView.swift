@@ -91,6 +91,13 @@ struct KeyStyle: ButtonStyle {
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.easeOut(duration: 0.06), value: configuration.isPressed)
+            // Haptic on touch-DOWN (visual feedback is already on the same
+            // frame); no release haptic, so one tap is not two haptics.
+            .onChange(of: configuration.isPressed) { isPressed in
+                if isPressed {
+                    KeyboardHaptics.keyPress()
+                }
+            }
     }
 }
 
@@ -103,22 +110,39 @@ public struct KeyboardView: View {
     @Binding var cursorPosition: Int
     let mode: KeyboardMode
 
-    @State private var layer: KeyboardLayer
-    @State private var isShift: Bool = false
-    @State private var isCapsLock: Bool = false
-    @State private var isSymbolLayer2: Bool = false
+    /// All keyboard state + key/toolbar logic lives in `KeyboardSession`
+    /// (pure, unit-testable); this view only renders it.
+    @StateObject private var session: KeyboardSession
+    @State private var spacePressed: Bool = false
+    @State private var spacePressTime: Date?
+    @State private var touchpadLastLocation: CGPoint = .zero
+    @State private var touchpadAccumX: CGFloat = 0
+    @State private var touchpadAccumY: CGFloat = 0
     @Environment(\.colorScheme) var colorScheme
+
+    /// Direct editor target (UITextView / terminal adapter). When set, key
+    /// events go straight to the editor (insertText / deleteBackward) with no
+    /// binding round-trip, so a keypress never triggers a full-file recompute.
+    /// When nil, the legacy `text` / `cursorPosition` binding path is used.
+    var textEditor: KeyboardTextEditing? = nil
 
     public init(
         text: Binding<String>,
         cursorPosition: Binding<Int>,
         mode: KeyboardMode = .editor,
-        initialLayer: KeyboardLayer = .letters
+        initialLayer: KeyboardLayer = .letters,
+        onCursorMove: ((_ deltaX: Int, _ deltaY: Int) -> Void)? = nil,
+        onToolbarAction: ((KeyboardToolbar.ToolbarAction) -> Void)? = nil,
+        textEditor: KeyboardTextEditing? = nil
     ) {
         _text = text
         _cursorPosition = cursorPosition
         self.mode = mode
-        _layer = State(initialValue: initialLayer)
+        self.textEditor = textEditor
+        _session = StateObject(wrappedValue: KeyboardSession(layer: initialLayer))
+        session.textEditor = textEditor
+        session.onCursorMove = onCursorMove
+        session.onToolbarAction = onToolbarAction
         KeyboardHaptics.prepare()
     }
 
@@ -161,30 +185,81 @@ public struct KeyboardView: View {
     public var body: some View {
         GeometryReader { geo in
             let m = KeyboardMetrics(width: geo.size.width)
-            VStack(spacing: m.gap) {
-                mainKeyArea(m)
-                bottomRow(m)
-                toolbar(m)
+            let isLandscape = geo.size.width > geo.size.height
+            // Both editor and terminal use a full-width top toolbar row in
+            // landscape (dismiss pinned to the far right); no right-side grid.
+            let rightWidth: CGFloat = 0
+            let leftWidth = isLandscape
+                ? geo.size.width - 2 * m.margin - rightWidth - m.gap
+                : geo.size.width
+            let lm = KeyboardMetrics(width: leftWidth)
+            ZStack(alignment: .top) {
+                if isLandscape {
+                    // Landscape: bottom row keeps 123 / space / Return.
+                    // Editor and terminal: full-width top toolbar row,
+                    // dismiss pinned to the far right edge of the keyboard.
+                    VStack(spacing: m.gap) {
+                        if mode == .editor {
+                            editorToolbar(lm)
+                        } else {
+                            terminalToolbarRow(lm)
+                        }
+                        HStack(alignment: .top, spacing: m.gap) {
+                            if session.isTouchpadMode {
+                                VStack(spacing: lm.gap) {
+                                    touchpadSurface(lm)
+                                    bottomRow(lm)
+                                }
+                            } else {
+                                VStack(spacing: lm.gap) {
+                                    mainKeyArea(lm)
+                                    bottomRow(lm)
+                                }
+                            }
+                        }
+                    }
+                    .padding(m.margin)
+                } else {
+                    // Portrait: toolbar takes the candidate-row slot on top
+                    // (replaces it, no extra row added), no toolbar at bottom.
+                    VStack(spacing: m.gap) {
+                        if mode == .editor {
+                            editorToolbar(m)
+                        } else {
+                            terminalToolbarRow(m)
+                        }
+                        if session.isTouchpadMode {
+                            touchpadSurface(m)
+                        } else {
+                            mainKeyArea(m)
+                        }
+                        bottomRow(m)
+                    }
+                    .padding(m.margin)
+                }
+                if session.showVariantPopup && !session.isTouchpadMode {
+                    variantPopup(m)
+                        .padding(.horizontal, m.margin)
+                        .padding(.top, m.margin)
+                }
             }
-            .padding(m.margin)
         }
         .background(background)
+        .animation(.easeInOut(duration: 0.15), value: session.isTouchpadMode)
     }
 
     // MARK: Main Key Area
 
     @ViewBuilder
     private func mainKeyArea(_ m: KeyboardMetrics) -> some View {
-        switch layer {
+        switch session.layer {
         case .letters:
             letterRows(m)
         case .numbers:
-            numberRows(m)
-        case .symbols:
-            if isSymbolLayer2 {
+            if session.isSymbolLayer2 {
                 symbolLayer2Rows(m)
             } else {
-                symbolRows(m)
+                numberRows(m)
             }
         }
     }
@@ -223,47 +298,21 @@ public struct KeyboardView: View {
     private func numberRows(_ m: KeyboardMetrics) -> some View {
         let unit = m.flankedUnit(8)
         return VStack(spacing: m.gap) {
-            // Row 1: 1 2 3 4 5 6 7 8 9 0
+            // Row 1: 1 2 3 4 5 6 7 8 9 0 (full width)
             HStack(spacing: m.gap) {
                 ForEach("1234567890", id: \.self) { ch in
                     symbolKey(ch, m)
                 }
             }
-            // Row 2: - / : ; ( ) { } [ ]
+            // Row 2: - / : ; ( ) { } [ ] — 9 keys centered (staggered, iOS style)
             HStack(spacing: m.gap) {
+                Spacer().frame(width: m.row2Indent)
                 ForEach(["-", "/", ":", ";", "(", ")", "{", "}", "[", "]"], id: \.self) { ch in
                     symbolKey(ch, m)
                 }
+                Spacer().frame(width: m.row2Indent)
             }
-            // Row 3: #+= . , = _ $ & @ " Delete
-            HStack(spacing: m.gap) {
-                symbolLayerToggleKey(m, width: 1.5 * unit)
-                ForEach([".", ",", "=", "_", "$", "&", "@", "\""], id: \.self) { ch in
-                    symbolKey(ch, m, width: unit)
-                }
-                deleteKey(m, width: 1.5 * unit)
-            }
-        }
-    }
-
-    // MARK: Symbol Rows (layer 1)
-
-    private func symbolRows(_ m: KeyboardMetrics) -> some View {
-        let unit = m.flankedUnit(8)
-        return VStack(spacing: m.gap) {
-            // Row 1: 1 2 3 4 5 6 7 8 9 0
-            HStack(spacing: m.gap) {
-                ForEach("1234567890", id: \.self) { ch in
-                    symbolKey(ch, m)
-                }
-            }
-            // Row 2: - / : ; ( ) { } [ ]
-            HStack(spacing: m.gap) {
-                ForEach(["-", "/", ":", ";", "(", ")", "{", "}", "[", "]"], id: \.self) { ch in
-                    symbolKey(ch, m)
-                }
-            }
-            // Row 3: #+= . , = _ $ & @ " Delete
+            // Row 3: #+= . , = _ $ & @ " delete
             HStack(spacing: m.gap) {
                 symbolLayerToggleKey(m, width: 1.5 * unit)
                 ForEach([".", ",", "=", "_", "$", "&", "@", "\""], id: \.self) { ch in
@@ -308,7 +357,7 @@ public struct KeyboardView: View {
         HStack(spacing: m.gap) {
             // 123 / ABC toggle
             keyButton(
-                label: Text(layer == .letters ? "123" : "ABC")
+                label: Text(session.layer == .letters ? "123" : "ABC")
                     .font(.system(size: m.bottomFontSize, weight: .medium))
                     .foregroundColor(keyTextColor),
                 width: m.toggleKeyWidth,
@@ -319,18 +368,8 @@ public struct KeyboardView: View {
                 action: switchLayer
             )
 
-            // Space
-            keyButton(
-                label: Text("space")
-                    .font(.system(size: m.bottomFontSize))
-                    .foregroundColor(keyTextColor.opacity(0.5)),
-                width: m.spaceKeyWidth,
-                height: m.bottomKeyHeight,
-                background: keyBackground,
-                pressed: keyPressedBackground,
-                m: m,
-                action: insertSpace
-            )
+            // Space (long-press → touchpad cursor mode)
+            spaceKey(m)
 
             // Return
             keyButton(
@@ -349,38 +388,30 @@ public struct KeyboardView: View {
 
     // MARK: Toolbar
 
-    private func toolbar(_ m: KeyboardMetrics) -> some View {
-        HStack(spacing: m.gap) {
-            switch mode {
-            case .editor:
-                toolbarButton(m, icon: "arrow.uturn.backward", action: {})
-                toolbarButton(m, icon: "arrow.uturn.forward", action: {})
-                toolbarButton(m, icon: "square.and.arrow.down", action: {})
-                toolbarButton(m, icon: "doc.on.doc", action: {})
-                toolbarButton(m, icon: "doc.on.clipboard", action: {})
-                textToolbarButton(m, label: "Tab", action: {})
-                toolbarButton(m, icon: "ellipsis", action: {})
-            case .terminal:
-                toolbarButton(m, icon: "arrow.up", action: {})
-                toolbarButton(m, icon: "arrow.down", action: {})
-                toolbarButton(m, icon: "arrow.left", action: {})
-                toolbarButton(m, icon: "arrow.right", action: {})
-                toolbarButton(m, icon: "doc.on.doc", action: {})
-                toolbarButton(m, icon: "doc.on.clipboard", action: {})
-                textToolbarButton(m, label: "Tab", action: {})
-                textToolbarButton(m, label: "Esc", action: {})
-                textToolbarButton(m, label: "Ctrl+C", action: {})
-            }
-            // Collapse stays pinned to the far right of the whole keyboard,
-            // not just at the end of the option list.
-            Spacer(minLength: m.gap)
-            toolbarButton(m, icon: "chevron.down", action: {})
-        }
+    /// Editor toolbar (both orientations): fixed order 復原、重做、儲存、複製、
+    /// 貼上、Tab、收起 — icon buttons, Tab as the word "Tab", cut / select-all /
+    /// indent / outdent inside the "…" menu. Dismiss is pinned to the far
+    /// right edge of the whole keyboard, on the top layer, never scrolled away.
+    private func editorToolbar(_ m: KeyboardMetrics) -> some View {
+        EditorToolbar { action in
+            session.handleToolbar(action)
+        } keyHeight: m.toolbarKeyHeight
+    }
+
+    /// Terminal toolbar (both orientations): fixed order 方向鍵（↑ ↓ ← → 一橫排）、
+    /// 複製、貼上、Tab、Esc、`Ctrl+C`、收起 — icons, Tab/Esc/`Ctrl+C` as text,
+    /// `Ctrl+D` / Ctrl inside the "…" menu. Dismiss is pinned to the far
+    /// right edge of the whole keyboard, on the top layer, never scrolled away.
+    private func terminalToolbarRow(_ m: KeyboardMetrics) -> some View {
+        TerminalToolbar { action in
+            session.handleToolbar(action)
+        } keyHeight: m.toolbarKeyHeight
     }
 
     // MARK: Key Builders
 
-    /// Shared key builder: press feedback via `KeyStyle`, haptics on press.
+    /// Shared key builder: press feedback via `KeyStyle` (haptic fires on
+    /// touch-down inside `KeyStyle`), so the action stays a plain, fast call.
     private func keyButton<Label: View>(
         label: Label,
         width: CGFloat,
@@ -388,22 +419,25 @@ public struct KeyboardView: View {
         background: Color,
         pressed: Color,
         m: KeyboardMetrics,
+        longPressAction: (() -> Void)? = nil,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: {
-            KeyboardHaptics.keyPress()
             action()
         }) {
             label
                 .frame(width: width, height: height)
         }
         .buttonStyle(KeyStyle(background: background, pressed: pressed, cornerRadius: m.cornerRadius))
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.4).onEnded { _ in
+                longPressAction?()
+            }
+        )
     }
 
     private func letterKey(_ ch: Character, _ m: KeyboardMetrics) -> some View {
-        let displayChar: String = isShift || isCapsLock
-            ? String(ch).uppercased()
-            : String(ch).lowercased()
+        let displayChar = session.output(forLetter: ch)
         return keyButton(
             label: Text(displayChar)
                 .font(.system(size: m.letterFontSize))
@@ -413,6 +447,7 @@ public struct KeyboardView: View {
             background: keyBackground,
             pressed: keyPressedBackground,
             m: m,
+            longPressAction: { showVariants(for: String(ch)) },
             action: { insertCharacter(displayChar) }
         )
     }
@@ -427,13 +462,34 @@ public struct KeyboardView: View {
             background: keyBackground,
             pressed: keyPressedBackground,
             m: m,
+            longPressAction: { showVariants(for: ch) },
             action: { insertCharacter(ch) }
         )
     }
 
+    // MARK: Variant Popup (long-press)
+
+    private func variantPopup(_ m: KeyboardMetrics) -> some View {
+        HStack(spacing: m.gap) {
+            ForEach(session.variantChars, id: \.self) { ch in
+                keyButton(
+                    label: Text(ch)
+                        .font(.system(size: m.letterFontSize))
+                        .foregroundColor(keyTextColor),
+                    width: m.column,
+                    height: m.keyHeight * 0.85,
+                    background: specialKeyBackground,
+                    pressed: specialKeyPressedBackground,
+                    m: m,
+                    action: { insertCharacter(ch) }
+                )
+            }
+        }
+    }
+
     private func shiftKey(_ m: KeyboardMetrics) -> some View {
         keyButton(
-            label: Image(systemName: isCapsLock ? "shift.fill" : "shift")
+            label: Image(systemName: session.isCapsLock ? "shift.fill" : "shift")
                 .font(.system(size: m.symbolFontSize))
                 .foregroundColor(keyTextColor),
             width: m.span(1.5),
@@ -469,50 +525,21 @@ public struct KeyboardView: View {
             background: specialKeyBackground,
             pressed: specialKeyPressedBackground,
             m: m,
-            action: { isSymbolLayer2.toggle() }
+            action: { session.toggleSymbolLayer2() }
         )
     }
 
-    private func toolbarButton(_ m: KeyboardMetrics, icon: String, action: @escaping () -> Void) -> some View {
-        keyButton(
-            label: Image(systemName: icon)
-                .font(.system(size: m.toolbarFontSize))
-                .foregroundColor(keyTextColor),
-            width: m.column * 0.9,
-            height: m.toolbarKeyHeight,
-            background: specialKeyBackground,
-            pressed: specialKeyPressedBackground,
-            m: m,
-            action: action
-        )
-    }
-
-    private func textToolbarButton(_ m: KeyboardMetrics, label: String, action: @escaping () -> Void) -> some View {
-        keyButton(
-            label: Text(label)
-                .font(.system(size: m.toolbarFontSize, weight: .medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .foregroundColor(keyTextColor),
-            width: m.column * 1.1,
-            height: m.toolbarKeyHeight,
-            background: specialKeyBackground,
-            pressed: specialKeyPressedBackground,
-            m: m,
-            action: action
-        )
-    }
-
-    // MARK: Actions
+    // MARK: Actions (logic in KeyboardSession; view only bridges the
+    // legacy text-binding path)
 
     private func insertCharacter(_ char: String) {
-        let prefix = String(text.prefix(cursorPosition))
-        let suffix = String(text.dropFirst(cursorPosition))
-        text = prefix + char + suffix
-        cursorPosition += char.count
-        if isShift && !isCapsLock {
-            isShift = false
+        if textEditor == nil {
+            let prefix = String(text.prefix(cursorPosition))
+            let suffix = String(text.dropFirst(cursorPosition))
+            text = prefix + char + suffix
+            cursorPosition += char.count
         }
+        session.insert(char)
     }
 
     private func insertSpace() {
@@ -524,33 +551,132 @@ public struct KeyboardView: View {
     }
 
     private func deleteCharacter() {
-        guard cursorPosition > 0 else { return }
-        let prefix = String(text.prefix(cursorPosition - 1))
-        let suffix = String(text.dropFirst(cursorPosition))
-        text = prefix + suffix
-        cursorPosition -= 1
-    }
-
-    private func toggleShift() {
-        if isShift && !isCapsLock {
-            // Double tap → caps lock
-            isCapsLock = true
-            isShift = false
-        } else if isCapsLock {
-            isCapsLock = false
+        if textEditor == nil {
+            guard cursorPosition > 0 else { return }
+            let prefix = String(text.prefix(cursorPosition - 1))
+            let suffix = String(text.dropFirst(cursorPosition))
+            text = prefix + suffix
+            cursorPosition -= 1
         } else {
-            isShift = true
+            session.deleteBackward()
         }
     }
 
+    private func showVariants(for base: String) {
+        session.showVariants(for: base)
+    }
+
+    private func toggleShift() {
+        session.toggleShift()
+    }
+
     private func switchLayer() {
-        switch layer {
-        case .letters:
-            layer = .numbers
-            isSymbolLayer2 = false
-        case .numbers, .symbols:
-            layer = .letters
-            isSymbolLayer2 = false
+        session.switchLayer()
+    }
+    // MARK: Touchpad (spacebar long-press cursor mode)
+
+    /// Spacebar key that enters touchpad cursor mode on long-press (> 0.4 s).
+    /// Visual press feedback and haptic fire on touch-DOWN (same frame, well
+    /// within 16 ms); no release haptic.
+    private func spaceKey(_ m: KeyboardMetrics) -> some View {
+        RoundedRectangle(cornerRadius: m.cornerRadius, style: .continuous)
+            .fill(spacePressed ? keyPressedBackground : keyBackground)
+            .frame(width: m.spaceKeyWidth, height: m.bottomKeyHeight)
+            .overlay(
+                Text("space")
+                    .font(.system(size: m.bottomFontSize))
+                    .foregroundColor(keyTextColor.opacity(0.5))
+            )
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let now = Date()
+                        if spacePressTime == nil {
+                            spacePressTime = now
+                            spacePressed = true
+                            KeyboardHaptics.keyPress()
+                            touchpadLastLocation = value.location
+                            touchpadAccumX = 0
+                            touchpadAccumY = 0
+                        }
+                        let duration = now.timeIntervalSince(spacePressTime!)
+                        if duration > 0.4 && !session.isTouchpadMode {
+                            session.isTouchpadMode = true
+                        }
+                        if session.isTouchpadMode {
+                            let dx = value.location.x - touchpadLastLocation.x
+                            let dy = value.location.y - touchpadLastLocation.y
+                            touchpadLastLocation = value.location
+                            touchpadAccumX += dx
+                            touchpadAccumY += dy
+                            applyTouchpadDelta()
+                        }
+                    }
+                    .onEnded { _ in
+                        let duration = spacePressTime.map { Date().timeIntervalSince($0) } ?? 0
+                        spacePressTime = nil
+                        spacePressed = false
+                        if duration <= 0.4 {
+                            insertSpace()
+                        }
+                        session.isTouchpadMode = false
+                        touchpadAccumX = 0
+                        touchpadAccumY = 0
+                    }
+            )
+    }
+
+    /// Flat touchpad surface shown while in touchpad mode (replaces the
+    /// main key area; bottom row and toolbar stay in place).
+    private func touchpadSurface(_ m: KeyboardMetrics) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: m.cornerRadius, style: .continuous)
+                .fill(keyBackground)
+            VStack(spacing: 4) {
+                Image(systemName: "cursorarrow.rays")
+                    .font(.system(size: m.column * 0.7))
+                    .foregroundColor(keyTextColor.opacity(0.3))
+                Text("slide to move cursor")
+                    .font(.system(size: m.toolbarFontSize))
+                    .foregroundColor(keyTextColor.opacity(0.4))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: m.keyHeight * 3 + m.gap * 2)
+    }
+
+    /// Converts accumulated touchpad drag into cursor deltas and applies them.
+    private func applyTouchpadDelta() {
+        let stepX: CGFloat = 8
+        let stepY: CGFloat = 12
+
+        var deltaX = 0
+        while abs(touchpadAccumX) >= stepX {
+            deltaX += touchpadAccumX > 0 ? 1 : -1
+            touchpadAccumX -= touchpadAccumX > 0 ? stepX : -stepX
+        }
+
+        var deltaY = 0
+        while abs(touchpadAccumY) >= stepY {
+            deltaY += touchpadAccumY > 0 ? 1 : -1
+            touchpadAccumY -= touchpadAccumY > 0 ? stepY : -stepY
+        }
+
+        if deltaX != 0 || deltaY != 0 {
+            moveCursor(deltaX: deltaX, deltaY: deltaY)
+        }
+    }
+
+    /// Moves the cursor by the given delta.
+    /// Editor: direct editor target (selectedRange), or `cursorPosition` fallback.
+    /// Terminal: forwards to `onCursorMove` for escape-sequence handling.
+    private func moveCursor(deltaX: Int, deltaY: Int) {
+        if textEditor == nil && mode == .editor {
+            let newPos = cursorPosition + deltaX
+            cursorPosition = max(0, min(newPos, text.count))
+        } else {
+            session.moveCursor(deltaX: deltaX, deltaY: deltaY)
         }
     }
 }

@@ -4,6 +4,8 @@ import SwiftUI
 public struct KeyboardToolbar: View {
     let mode: KeyboardMode
     let onAction: (ToolbarAction) -> Void
+    /// Height of each grid key (fills the right-side column in landscape).
+    var keyHeight: CGFloat = 36
     @Environment(\.colorScheme) var colorScheme
 
     public enum ToolbarAction: String, CaseIterable {
@@ -13,22 +15,15 @@ public struct KeyboardToolbar: View {
 
     // MARK: - Layout data
 
-    private var editorRows: [[ToolbarAction]] {
-        [[.copy, .save, .paste],
-         [.undo, .redo, .cut],
-         [.selectAll, .indent, .outdent],
-         [.tab, .more, .dismiss]]
-    }
-
     private var terminalRows: [[ToolbarAction]] {
         [[.copy, .arrowUp, .paste],
          [.arrowLeft, .arrowDown, .arrowRight],
-         [.esc, .ctrlC, .tab],
-         [.ctrlD, .ctrl, .dismiss]]
+         [.esc, .ctrlC, .ctrlD],
+         [.tab, .ctrl, .dismiss]]
     }
 
     private var rows: [[ToolbarAction]] {
-        mode == .editor ? editorRows : terminalRows
+        terminalRows
     }
 
     // MARK: - View
@@ -57,7 +52,7 @@ public struct KeyboardToolbar: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 6)
                     .fill(buttonBackground(action))
-                    .frame(height: 36)
+                    .frame(height: keyHeight)
 
                 buttonLabel(action)
             }
@@ -93,6 +88,257 @@ public struct KeyboardToolbar: View {
     }
 
     private func buttonBackground(_ action: ToolbarAction) -> Color {
+        if action == .dismiss {
+            return colorScheme == .dark
+                ? Color(red: 0.35, green: 0.35, blue: 0.40)
+                : Color(red: 0.80, green: 0.80, blue: 0.85)
+        }
+        return colorScheme == .dark
+            ? Color(red: 0.22, green: 0.22, blue: 0.25)
+            : Color(red: 0.90, green: 0.90, blue: 0.92)
+    }
+}
+
+// MARK: - Editor toolbar (fixed 7-button row)
+
+/// Editor toolbar, per the decided spec:
+/// 復原、重做、儲存、複製、貼上、Tab、收起 — 7 buttons, fixed order.
+/// Buttons are icon-based; Tab is shown as the word "Tab" (no symbol).
+/// 剪下 / 全選 / 縮排 / 取消縮排 are tucked into the "…" menu.
+/// Dismiss (收起) is pinned to the far right edge of the whole keyboard
+/// and rendered outside the horizontally scrollable row, so it stays on
+/// the top layer and is never scrolled away — always visible.
+public struct EditorToolbar: View {
+    let onAction: (KeyboardToolbar.ToolbarAction) -> Void
+    /// Height of each button.
+    var keyHeight: CGFloat = 30
+    @Environment(\.colorScheme) var colorScheme
+    @State private var showMoreMenu: Bool = false
+
+    /// Fixed order per the decided spec (dismiss is pinned separately).
+    private let row: [KeyboardToolbar.ToolbarAction] = [
+        .undo, .redo, .save, .copy, .paste, .tab, .more
+    ]
+    /// Actions tucked into the "…" menu.
+    private let moreMenu: [KeyboardToolbar.ToolbarAction] = [
+        .cut, .selectAll, .indent, .outdent
+    ]
+
+    private var dismissWidth: CGFloat { keyHeight * 1.1 }
+
+    public var body: some View {
+        ZStack(alignment: .topTrailing) {
+            HStack(spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(row, id: \.self) { action in
+                            button(action)
+                        }
+                        // Keep the scrollable content from sliding under
+                        // the pinned dismiss button.
+                        Color.clear.frame(width: dismissWidth + 6)
+                    }
+                }
+                // Dismiss: far right of the whole keyboard, top layer,
+                // never scrolled away by the row above.
+                button(.dismiss)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+
+            if showMoreMenu {
+                moreMenuRow
+                    .offset(y: -(keyHeight + 26))
+            }
+        }
+    }
+
+    private var moreMenuRow: some View {
+        HStack(spacing: 6) {
+            ForEach(moreMenu, id: \.self) { action in
+                button(action)
+            }
+        }
+        .padding(6)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(colorScheme == .dark
+                    ? Color(red: 0.15, green: 0.15, blue: 0.17)
+                    : Color.white)
+                .shadow(radius: 4)
+        )
+        .padding(.trailing, 8)
+    }
+
+    private func button(_ action: KeyboardToolbar.ToolbarAction) -> some View {
+        Button {
+            if action == .more {
+                showMoreMenu.toggle()
+            } else {
+                showMoreMenu = false
+                onAction(action)
+            }
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(buttonBackground(action))
+                    .frame(width: action == .dismiss ? dismissWidth : keyHeight * 0.95)
+                    .frame(height: keyHeight)
+
+                buttonLabel(action)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ToolbarButtonStyle(isDark: colorScheme == .dark))
+    }
+
+    @ViewBuilder
+    private func buttonLabel(_ action: KeyboardToolbar.ToolbarAction) -> some View {
+        switch action {
+        case .undo:      Image(systemName: "arrow.uturn.backward").font(.system(size: 12))
+        case .redo:      Image(systemName: "arrow.uturn.forward").font(.system(size: 12))
+        case .save:      Image(systemName: "tray.and.arrow.down").font(.system(size: 12))
+        case .copy:      Image(systemName: "doc.on.doc").font(.system(size: 12))
+        case .paste:     Image(systemName: "doc.on.clipboard").font(.system(size: 12))
+        case .tab:       Text("Tab").font(.system(size: 10, weight: .medium))
+        case .more:      Text("...").font(.system(size: 12, weight: .medium))
+        case .dismiss:   Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold))
+        case .cut:       Image(systemName: "scissors").font(.system(size: 12))
+        case .selectAll: Image(systemName: "text.badge.checkmark").font(.system(size: 12))
+        case .indent:    Image(systemName: "indent").font(.system(size: 12))
+        case .outdent:   Image(systemName: "outdent").font(.system(size: 12))
+        default:         EmptyView()
+        }
+    }
+
+    private func buttonBackground(_ action: KeyboardToolbar.ToolbarAction) -> Color {
+        if action == .dismiss {
+            return colorScheme == .dark
+                ? Color(red: 0.35, green: 0.35, blue: 0.40)
+                : Color(red: 0.80, green: 0.80, blue: 0.85)
+        }
+        return colorScheme == .dark
+            ? Color(red: 0.22, green: 0.22, blue: 0.25)
+            : Color(red: 0.90, green: 0.90, blue: 0.92)
+    }
+}
+
+// MARK: - Terminal toolbar (fixed single row)
+
+/// Terminal toolbar, per the decided spec:
+/// 方向鍵、複製、貼上、Tab、Esc、`Ctrl+C`、收起 — fixed order.
+/// Arrows are one horizontal row left-to-right: ↑ ↓ ← → (no inverted-T).
+/// Buttons are icon-based, except Tab shown as the word "Tab" and
+/// Esc / `Ctrl+C` shown as text. `Ctrl+D` / Ctrl are tucked into "...".
+/// Dismiss (收起) is pinned to the far right edge of the whole keyboard
+/// and rendered outside the horizontally scrollable row, so it stays on
+/// the top layer and is never scrolled away — always visible.
+public struct TerminalToolbar: View {
+    let onAction: (KeyboardToolbar.ToolbarAction) -> Void
+    /// Height of each button.
+    var keyHeight: CGFloat = 30
+    @Environment(\.colorScheme) var colorScheme
+    @State private var showMoreMenu: Bool = false
+
+    /// Fixed order per the decided spec (dismiss is pinned separately).
+    private let row: [KeyboardToolbar.ToolbarAction] = [
+        .arrowUp, .arrowDown, .arrowLeft, .arrowRight,
+        .copy, .paste, .tab, .esc, .ctrlC, .more
+    ]
+    /// Actions tucked into the "…" menu.
+    private let moreMenu: [KeyboardToolbar.ToolbarAction] = [
+        .ctrlD, .ctrl
+    ]
+
+    private var dismissWidth: CGFloat { keyHeight * 1.1 }
+
+    public var body: some View {
+        ZStack(alignment: .topTrailing) {
+            HStack(spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(row, id: \.self) { action in
+                            button(action)
+                        }
+                        // Keep the scrollable content from sliding under
+                        // the pinned dismiss button.
+                        Color.clear.frame(width: dismissWidth + 6)
+                    }
+                }
+                // Dismiss: far right of the whole keyboard, top layer,
+                // never scrolled away by the row above.
+                button(.dismiss)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+
+            if showMoreMenu {
+                moreMenuRow
+                    .offset(y: -(keyHeight + 26))
+            }
+        }
+    }
+
+    private var moreMenuRow: some View {
+        HStack(spacing: 6) {
+            ForEach(moreMenu, id: \.self) { action in
+                button(action)
+            }
+        }
+        .padding(6)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(colorScheme == .dark
+                    ? Color(red: 0.15, green: 0.15, blue: 0.17)
+                    : Color.white)
+                .shadow(radius: 4)
+        )
+        .padding(.trailing, 8)
+    }
+
+    private func button(_ action: KeyboardToolbar.ToolbarAction) -> some View {
+        Button {
+            if action == .more {
+                showMoreMenu.toggle()
+            } else {
+                showMoreMenu = false
+                onAction(action)
+            }
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(buttonBackground(action))
+                    .frame(width: action == .dismiss ? dismissWidth : keyHeight * 0.95)
+                    .frame(height: keyHeight)
+
+                buttonLabel(action)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ToolbarButtonStyle(isDark: colorScheme == .dark))
+    }
+
+    @ViewBuilder
+    private func buttonLabel(_ action: KeyboardToolbar.ToolbarAction) -> some View {
+        switch action {
+        case .arrowUp:    Image(systemName: "arrow.up").font(.system(size: 12))
+        case .arrowDown:  Image(systemName: "arrow.down").font(.system(size: 12))
+        case .arrowLeft:  Image(systemName: "arrow.left").font(.system(size: 12))
+        case .arrowRight: Image(systemName: "arrow.right").font(.system(size: 12))
+        case .copy:       Image(systemName: "doc.on.doc").font(.system(size: 12))
+        case .paste:      Image(systemName: "doc.on.clipboard").font(.system(size: 12))
+        case .tab:        Text("Tab").font(.system(size: 10, weight: .medium))
+        case .esc:        Text("Esc").font(.system(size: 10, weight: .medium))
+        case .ctrlC:      Text("Ctrl+C").font(.system(size: 10, weight: .medium))
+        case .more:       Text("...").font(.system(size: 12, weight: .medium))
+        case .dismiss:    Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold))
+        case .ctrlD:      Text("Ctrl+D").font(.system(size: 10, weight: .medium))
+        case .ctrl:       Text("Ctrl").font(.system(size: 10, weight: .medium))
+        default:          EmptyView()
+        }
+    }
+
+    private func buttonBackground(_ action: KeyboardToolbar.ToolbarAction) -> Color {
         if action == .dismiss {
             return colorScheme == .dark
                 ? Color(red: 0.35, green: 0.35, blue: 0.40)
