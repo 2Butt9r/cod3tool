@@ -38,11 +38,18 @@ public actor SignalingClient {
         onEvent = handler
     }
 
+    /// Deliver an event to the handler (actor-isolated; avoids optional-chaining
+    /// call syntax that trips the Apple-side compiler).
+    private func emit(_ event: SignalingEvent) {
+        onEvent?(event)
+    }
+
     /// Open the connection and start the receive loop.
     public func connect() {
         guard task == nil else { return }
         let t = session.webSocketTask(with: url)
         self.task = t
+        #if canImport(FoundationNetworking)
         t.run()
         // Initial ping confirms the connection is usable; success surfaces
         // as .opened, failure as .failed (URLSessionWebSocketTask has no
@@ -52,11 +59,27 @@ public actor SignalingClient {
                 let sigErr = SignalingError.connectionFailed(
                     Self.chineseDescription(for: error)
                 )
-                Task { await self?.onEvent(.failed(sigErr)) }
+                Task { await self?.emit(.failed(sigErr)) }
             } else {
-                Task { await self?.onEvent(.opened) }
+                Task { await self?.emit(.opened) }
             }
         }
+        #else
+        t.resume()
+        // Initial ping confirms the connection is usable; success surfaces
+        // as .opened, failure as .failed (URLSessionWebSocketTask has no
+        // open callback).
+        t.sendPing { [weak self] error in
+            if let error {
+                let sigErr = SignalingError.connectionFailed(
+                    Self.chineseDescription(for: error)
+                )
+                Task { await self?.emit(.failed(sigErr)) }
+            } else {
+                Task { await self?.emit(.opened) }
+            }
+        }
+        #endif
         receiveLoop()
     }
 
@@ -69,22 +92,22 @@ public actor SignalingClient {
                 switch result {
                 case .success(.data(let data)):
                     if let msg = try? WireMessage.decode(data) {
-                        await self.onEvent(.message(msg))
+                        await self.emit(.message(msg))
                     } else {
-                        await self.onEvent(.failed(
+                        await self.emit(.failed(
                             .messageDecodeFailed("伺服器送來的訊息格式不正確")))
                     }
                 case .success(.string(let s)):
                     if let msg = try? WireMessage.decode(Data(s.utf8)) {
-                        await self.onEvent(.message(msg))
+                        await self.emit(.message(msg))
                     } else {
-                        await self.onEvent(.failed(
+                        await self.emit(.failed(
                             .messageDecodeFailed("伺服器送來的訊息格式不正確")))
                     }
                 case .failure(let error):
                     let sigErr = SignalingError.disconnected(
                         Self.chineseDescription(for: error))
-                    await self.onEvent(.failed(sigErr))
+                    await self.emit(.failed(sigErr))
                     await self.teardown()
                 }
                 await self.receiveLoop()
@@ -105,12 +128,20 @@ public actor SignalingClient {
 
     /// Close the connection cleanly.
     public func close(code: URLSessionWebSocketTask.CloseCode = .normalClosure, reason: String? = nil) {
+        #if canImport(FoundationNetworking)
         task?.cancel(with: code, reason: reason)
+        #else
+        task?.cancel(withCloseCode: code, preservingFailure: nil)
+        #endif
         teardown()
     }
 
     private func teardown() {
+        #if canImport(FoundationNetworking)
         task?.cancel(with: .abnormalClosure, reason: nil)
+        #else
+        task?.cancel(withCloseCode: .abnormalClosure, preservingFailure: nil)
+        #endif
         task = nil
         receiving = false
     }

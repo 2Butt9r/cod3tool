@@ -8,6 +8,9 @@
 // relay only ever sees ciphertext.
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 public enum RelayEvent: Sendable {
     case opened
@@ -34,10 +37,17 @@ public actor RelayClient {
         onEvent = handler
     }
 
+    /// Deliver an event to the handler (actor-isolated; avoids optional-chaining
+    /// call syntax that trips the Apple-side compiler).
+    private func emit(_ event: RelayEvent) {
+        onEvent?(event)
+    }
+
     public func connect() {
         guard task == nil else { return }
         let t = session.webSocketTask(with: url)
         self.task = t
+        #if canImport(FoundationNetworking)
         t.run()
         // Initial ping confirms the connection; a successful send is what we
         // surface as .opened (URLSessionWebSocketTask has no open callback).
@@ -48,6 +58,18 @@ public actor RelayClient {
                 Task { await self?.onEvent(.opened) }
             }
         }
+        #else
+        t.resume()
+        // Initial ping confirms the connection; a successful pong is what we
+        // surface as .opened (URLSessionWebSocketTask has no open callback).
+        t.sendPing { [weak self] error in
+            if let error {
+                Task { await self?.emit(.failed(error)) }
+            } else {
+                Task { await self?.emit(.opened) }
+            }
+        }
+        #endif
         receiveLoop()
     }
 
@@ -59,11 +81,11 @@ public actor RelayClient {
                 guard let self else { return }
                 switch result {
                 case .success(.data(let data)):
-                    await self.onEvent(.frame(data))
+                    await self.emit(.frame(data))
                 case .success(.string(let s)):
-                    await self.onEvent(.frame(Data(s.utf8)))
+                    await self.emit(.frame(Data(s.utf8)))
                 case .failure(let error):
-                    await self.onEvent(.failed(error))
+                    await self.emit(.failed(error))
                     await self.teardown()
                 }
                 await self.receiveLoop()
@@ -78,7 +100,11 @@ public actor RelayClient {
     }
 
     public func close(code: URLSessionWebSocketTask.CloseCode = .normalClosure, reason: String? = nil) {
+        #if canImport(FoundationNetworking)
         task?.cancel(with: code, reason: reason)
+        #else
+        task?.cancel(withCloseCode: code, preservingFailure: nil)
+        #endif
         teardown()
     }
 
@@ -88,7 +114,11 @@ public actor RelayClient {
     }
 
     private func teardown() {
+        #if canImport(FoundationNetworking)
         task?.cancel(with: .abnormalClosure, reason: nil)
+        #else
+        task?.cancel(withCloseCode: .abnormalClosure, preservingFailure: nil)
+        #endif
         task = nil
         receiving = false
     }

@@ -41,7 +41,7 @@ jobs:
           sudo apt-get install -y openssh-server
       - name: Generate spike keys and start sshd
         run: |
-          sudo mkdir -p /tmp/cod3tool-spike /run/sshd
+          mkdir -p /tmp/cod3tool-spike && sudo mkdir -p /run/sshd
           ssh-keygen -t ed25519 -N '' -f /tmp/cod3tool-spike/user_ed25519
           ssh-keygen -t ed25519 -N '' -f /tmp/cod3tool-spike/host_ed25519
           mkdir -p /home/spikeuser && sudo chown -R $USER /home/spikeuser
