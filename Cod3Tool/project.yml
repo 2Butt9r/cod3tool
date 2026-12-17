@@ -38,7 +38,7 @@ packages:
   # emulator only; SSH is handled by Cod3ToolSSH (swift-nio-ssh).
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
-    from: "2.0.0"
+    from: "1.99.6"
   # Ed25519 device key support (todo: PairingService 1/2). Apple's CryptoKit
   # has no Ed25519, so the app uses swift-crypto's Curve25519.Signing.
   # (Already a transitive dependency via swift-nio-ssh; declared directly
