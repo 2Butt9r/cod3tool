@@ -34,12 +34,23 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/apple/swift-nio-ssh.git", from: "0.15.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.60.0"),
-        .package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0")
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0"),
+        // tree-sitter syntax highlighting (語法高亮 todo item, option A)
+        .package(url: "https://github.com/ChimeHQ/SwiftTreeSitter.git", from: "0.9.0"),
+        .package(url: "https://github.com/alex-pinkus/tree-sitter-swift.git", from: "0.7.0"),
+        .package(url: "https://github.com/tree-sitter/tree-sitter-json.git", from: "0.7.0"),
+        .package(url: "https://github.com/tree-sitter/tree-sitter-html.git", from: "0.23.0")
     ],
     targets: [
         .target(
             name: "Cod3ToolCore",
-            dependencies: []
+            dependencies: [
+                .product(name: "TreeSitter", package: "SwiftTreeSitter"),
+                .product(name: "TreeSitterSwift", package: "tree-sitter-swift"),
+                .product(name: "TreeSitterJSON", package: "tree-sitter-json"),
+                .product(name: "TreeSitterHTML", package: "tree-sitter-html")
+            ],
+            resources: [.copy("Highlighting/queries")]
         ),
         .target(
             name: "Cod3ToolSSH",
