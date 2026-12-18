@@ -71,16 +71,16 @@ public final class SSHChannelProviderAdapter: SSHChannelProvider, @unchecked Sen
         case reject
     }
 
-    private let transport: Transport
+    private var transport: Transport
     private let username: String
     private let privateKey: NIOSSHPrivateKey
     private let hostKeyPolicy: HostKeyPolicy
 
     private let executor = ChannelProviderSerialExecutor()
-    private let stateLock = NSLock()
+    let stateLock = NSLock()
     private var channel: EmbeddedChannel?
     private var closed = false
-    private var firstError: Error?
+    var firstError: Error?
 
     /// Open child channels, keyed by their SSH channel id.
     private let channelsLock = NSLock()
@@ -173,158 +173,90 @@ public final class SSHChannelProviderAdapter: SSHChannelProvider, @unchecked Sen
         onData: @escaping @Sendable (SSHChannelDataKind, Data) -> Void,
         onExit: @escaping @Sendable (Int32) -> Void
     ) async throws -> UInt32 {
-        let channelId: UInt32 = try await executor.run {
-            guard let channel = self.channel else { throw AdapterError.notConnected }
-            guard !self.closed else { throw AdapterError.alreadyClosed }
-
-            let promise = channel.eventLoop.makePromise(of: UInt32.self)
-            let handler = SubsystemChannelHandler(subsystem: subsystem, onData: onData, onExit: onExit)
-
-            let sshPromise = channel.eventLoop.makePromise(of: Channel.self)
-            self.sshHandler(channel).createChannel(sshPromise) { childChannel, channelType in
-                guard channelType == .session else {
-                    return channel.eventLoop.makeFailedFuture(AdapterError.channelOpenFailed)
-                }
-                return childChannel.eventLoop.makeCompletedFuture {
-                    let sync = childChannel.pipeline.syncOperations
-                    try sync.addHandler(handler)
-                }
-            }
-            sshPromise.futureResult.assumeIsolatedUnsafeUnchecked().whenSuccess { childChannel in
-                let id = UInt32(childChannel.channelID)
-                self.channelsLock.lock()
-                self.channels[id] = OpenChannel(
-                    childChannel: childChannel,
-                    onData: onData,
-                    onExit: onExit
-                )
-                self.channelsLock.unlock()
-                promise.succeed(id)
-            }
-            sshPromise.futureResult.assumeIsolatedUnsafeUnchecked().whenFailure { error in
-                self.stateLock.lock()
-                let connectionError = self.firstError
-                self.stateLock.unlock()
-                promise.fail(connectionError ?? error)
-            }
-            return promise.futureResult.assumeIsolatedUnsafeUnchecked()
-        }
-        do {
-            return try await channelId.get()
-        } catch {
-            self.stateLock.lock()
-            let connectionError = self.firstError
-            self.stateLock.unlock()
-            throw connectionError ?? error
-        }
+        try await self.openSessionChannel(
+            handler: SubsystemChannelHandler(subsystem: subsystem, onData: onData, onExit: onExit),
+            onData: onData,
+            onExit: onExit
+        )
     }
 
     /// Open an exec session channel that runs `command` on the remote.
     /// stdout/stderr chunks are delivered to `onData`; the remote exit status
     /// (or -1 if the channel closed without one) is delivered to `onExit`.
-    /// Returns the SSH channel id.
+    /// Returns the channel id.
     public func exec(
         _ command: String,
         onData: @escaping @Sendable (SSHChannelDataKind, Data) -> Void,
         onExit: @escaping @Sendable (Int32) -> Void
     ) async throws -> UInt32 {
-        let channelId: UInt32 = try await executor.run {
-            guard let channel = self.channel else { throw AdapterError.notConnected }
-            guard !self.closed else { throw AdapterError.alreadyClosed }
-
-            let promise = channel.eventLoop.makePromise(of: UInt32.self)
-            let handler = ExecChannelHandler(command: command, onData: onData, onExit: onExit)
-
-            let sshPromise = channel.eventLoop.makePromise(of: Channel.self)
-            self.sshHandler(channel).createChannel(sshPromise) { childChannel, channelType in
-                guard channelType == .session else {
-                    return channel.eventLoop.makeFailedFuture(AdapterError.channelOpenFailed)
-                }
-                return childChannel.eventLoop.makeCompletedFuture {
-                    let sync = childChannel.pipeline.syncOperations
-                    try sync.addHandler(handler)
-                }
-            }
-            sshPromise.futureResult.assumeIsolatedUnsafeUnchecked().whenSuccess { childChannel in
-                let id = UInt32(childChannel.channelID)
-                self.channelsLock.lock()
-                self.channels[id] = OpenChannel(
-                    childChannel: childChannel,
-                    onData: onData,
-                    onExit: onExit
-                )
-                self.channelsLock.unlock()
-                promise.succeed(id)
-            }
-            sshPromise.futureResult.assumeIsolatedUnsafeUnchecked().whenFailure { error in
-                self.stateLock.lock()
-                let connectionError = self.firstError
-                self.stateLock.unlock()
-                promise.fail(connectionError ?? error)
-            }
-            return promise.futureResult.assumeIsolatedUnsafeUnchecked()
-        }
-        do {
-            return try await channelId.get()
-        } catch {
-            self.stateLock.lock()
-            let connectionError = self.firstError
-            self.stateLock.unlock()
-            throw connectionError ?? error
-        }
+        try await self.openSessionChannel(
+            handler: ExecChannelHandler(command: command, onData: onData, onExit: onExit),
+            onData: onData,
+            onExit: onExit
+        )
     }
 
     /// Open an interactive shell session channel (requests a PTY-backed
     /// shell on the remote). stdout/stderr chunks are delivered to
     /// `onData`; the remote exit status (or -1 if the channel closed
-    /// without one) is delivered to `onExit`. Returns the SSH channel id.
+    /// without one) is delivered to `onExit`. Returns the channel id.
     public func shell(
         onData: @escaping @Sendable (SSHChannelDataKind, Data) -> Void,
         onExit: @escaping @Sendable (Int32) -> Void
     ) async throws -> UInt32 {
-        let channelId: UInt32 = try await executor.run {
-            guard let channel = self.channel else { throw AdapterError.notConnected }
-            guard !self.closed else { throw AdapterError.alreadyClosed }
+        try await self.openSessionChannel(
+            handler: ShellChannelHandler(onData: onData, onExit: onExit),
+            onData: onData,
+            onExit: onExit
+        )
+    }
 
-            let promise = channel.eventLoop.makePromise(of: UInt32.self)
-            let handler = ShellChannelHandler(onData: onData, onExit: onExit)
-
-            let sshPromise = channel.eventLoop.makePromise(of: Channel.self)
-            self.sshHandler(channel).createChannel(sshPromise) { childChannel, channelType in
-                guard channelType == .session else {
-                    return channel.eventLoop.makeFailedFuture(AdapterError.channelOpenFailed)
+    /// Shared channel-open path. The returned id is assigned locally
+    /// (NIOSSH child channels do not expose their wire channel id).
+    private func openSessionChannel(
+        handler: ChannelHandler,
+        onData: @escaping @Sendable (SSHChannelDataKind, Data) -> Void,
+        onExit: @escaping @Sendable (Int32) -> Void
+    ) async throws -> UInt32 {
+        try await withCheckedThrowingContinuation { continuation in
+            self.executor.queue {
+                guard let channel = self.channel else {
+                    continuation.resume(throwing: AdapterError.notConnected)
+                    return
                 }
-                return childChannel.eventLoop.makeCompletedFuture {
-                    let sync = childChannel.pipeline.syncOperations
-                    try sync.addHandler(handler)
+                guard !self.closed else {
+                    continuation.resume(throwing: AdapterError.alreadyClosed)
+                    return
+                }
+                let sshPromise = channel.eventLoop.makePromise(of: Channel.self)
+                self.sshHandler(channel).createChannel(sshPromise) { childChannel, channelType in
+                    guard channelType == .session else {
+                        return channel.eventLoop.makeFailedFuture(AdapterError.channelOpenFailed)
+                    }
+                    return childChannel.eventLoop.makeCompletedFuture {
+                        try childChannel.pipeline.syncOperations.addHandler(handler)
+                    }
+                }
+                sshPromise.futureResult.assumeIsolatedUnsafeUnchecked().whenSuccess { childChannel in
+                    self.channelsLock.lock()
+                    self.nextChannelId &+= 1
+                    let id = self.nextChannelId
+                    self.channels[id] = OpenChannel(
+                        childChannel: childChannel,
+                        onData: onData,
+                        onExit: onExit
+                    )
+                    self.channelsLock.unlock()
+                    continuation.resume(returning: id)
+                }
+                sshPromise.futureResult.assumeIsolatedUnsafeUnchecked().whenFailure { error in
+                    self.stateLock.lock()
+                    let connectionError = self.firstError
+                    self.stateLock.unlock()
+                    continuation.resume(throwing: connectionError ?? error)
                 }
             }
-            sshPromise.futureResult.assumeIsolatedUnsafeUnchecked().whenSuccess { childChannel in
-                let id = UInt32(childChannel.channelID)
-                self.channelsLock.lock()
-                self.channels[id] = OpenChannel(
-                    childChannel: childChannel,
-                    onData: onData,
-                    onExit: onExit
-                )
-                self.channelsLock.unlock()
-                promise.succeed(id)
-            }
-            sshPromise.futureResult.assumeIsolatedUnsafeUnchecked().whenFailure { error in
-                self.stateLock.lock()
-                let connectionError = self.firstError
-                self.stateLock.unlock()
-                promise.fail(connectionError ?? error)
-            }
-            return promise.futureResult.assumeIsolatedUnsafeUnchecked()
-        }
-        do {
-            return try await channelId.get()
-        } catch {
-            self.stateLock.lock()
-            let connectionError = self.firstError
-            self.stateLock.unlock()
-            throw connectionError ?? error
+            _ = self.executor.pump()
         }
     }
 
@@ -335,13 +267,14 @@ public final class SSHChannelProviderAdapter: SSHChannelProvider, @unchecked Sen
         self.channelsLock.unlock()
         guard let openChannel else { throw AdapterError.channelClosed }
 
-        let request = SSHChannelRequestEvent.WindowChange(
-            cols: cols, rows: rows, xpixel: 0, ypixel: 0
+        let request = SSHChannelRequestEvent.WindowChangeRequest(
+            terminalCharacterWidth: Int(cols),
+            terminalRowHeight: Int(rows),
+            terminalPixelWidth: 0,
+            terminalPixelHeight: 0
         )
-        let future = openChannel.childChannel.eventLoop.makeFuture(of: Void.self)
-        openChannel.childChannel.writeAndFlush(NIOAny(request), promise: future)
         do {
-            try await future.get()
+            try await openChannel.childChannel.triggerUserOutboundEvent(request).get()
         } catch {
             throw AdapterError.channelClosed
         }
@@ -354,7 +287,7 @@ public final class SSHChannelProviderAdapter: SSHChannelProvider, @unchecked Sen
         let openChannel = self.channels.removeValue(forKey: channel)
         self.channelsLock.unlock()
         guard let openChannel else { return }
-        _ = openChannel.childChannel.close()
+        openChannel.childChannel.close(promise: nil)
     }
 
     /// Send raw bytes on an already-open channel.
@@ -365,12 +298,11 @@ public final class SSHChannelProviderAdapter: SSHChannelProvider, @unchecked Sen
         guard let openChannel else { throw AdapterError.channelClosed }
 
         let childChannel = openChannel.childChannel
-        let future = childChannel.eventLoop.makeFuture(of: Void.self)
         var buffer = childChannel.allocator.buffer(capacity: data.count)
         buffer.writeBytes(data)
-        childChannel.writeAndFlush(NIOAny(buffer), promise: future)
+        let payload = SSHChannelData(type: .channel, data: .byteBuffer(buffer))
         do {
-            try await future.get()
+            try await childChannel.writeAndFlush(NIOAny(payload)).get()
         } catch {
             throw AdapterError.channelClosed
         }
@@ -410,7 +342,7 @@ public final class SSHChannelProviderAdapter: SSHChannelProvider, @unchecked Sen
         guard let channel = self.channel else { return }
         while let buffer = try? channel.readOutbound(as: ByteBuffer.self) {
             guard buffer.readableBytes > 0 else { continue }
-            let bytes = buffer.getBytes(length: buffer.readableBytes) ?? Data()
+            let bytes = Data(buffer.getBytes(at: buffer.readerIndex, length: buffer.readableBytes) ?? [])
             Task { [transport] in
                 try? await transport.send(bytes)
             }
@@ -432,7 +364,9 @@ public final class SSHChannelProviderAdapter: SSHChannelProvider, @unchecked Sen
     /// (Same logic as `SSHClient.parseEd25519Key`, which is private.)
     static func parseEd25519Key(pem: String) throws -> NIOSSHPrivateKey {
         let base64 = try extractPEMBase64(pem: pem)
-        let der = try Data(base64Encoded: base64)
+        guard let der = Data(base64Encoded: base64) else {
+            throw AdapterError.keyParseFailed(reason: "invalid base64 in PEM body")
+        }
         let key: Curve25519.Signing.PrivateKey
         if pem.contains("OPENSSH PRIVATE KEY") {
             key = try parseOpenSSHPrivateKey(der)
@@ -463,37 +397,47 @@ public final class SSHChannelProviderAdapter: SSHChannelProvider, @unchecked Sen
         return body
     }
 
-    /// OpenSSH private key format:
-    /// checkint(4) checkint(4) "openssh-key-v1\0" then the key blob:
-    /// string "ssh-ed25519", string pubkey(32), string secret(64),
-    /// string comment, then two repeated checkint(4) values and padding.
+    /// OpenSSH private key format (unencrypted only):
+    /// "openssh-key-v1\0", string ciphername ("none"), string kdfname
+    /// ("none"), string kdfoptions, uint32 nkeys, string publickey blob,
+    /// string private section { uint32 checkint x2, string keytype,
+    /// string pubkey, string secret(64), string comment, padding }.
+    /// SSH strings are uint32 length + bytes.
     private static func parseOpenSSHPrivateKey(_ der: Data) throws -> Curve25519.Signing.PrivateKey {
         var reader = AdapterASN1Reader(der)
-        _ = try reader.readUInt32()
-        _ = try reader.readUInt32()
         let magic = try reader.readBytes(15)
         guard magic == Data([0x6f, 0x70, 0x65, 0x6e, 0x73, 0x73, 0x68, 0x2d,
                              0x6b, 0x65, 0x79, 0x2d, 0x76, 0x31, 0x00]) else {
             throw AdapterError.keyParseFailed(reason: "not an OpenSSH private key")
         }
-        let keyType = try reader.readString()
+        let cipher = String(decoding: try reader.readSSHString(), as: UTF8.self)
+        guard cipher == "none" else {
+            throw AdapterError.keyParseFailed(reason: "encrypted OpenSSH keys are not supported")
+        }
+        _ = try reader.readSSHString() // kdfname
+        _ = try reader.readSSHString() // kdfoptions
+        let nkeys = try reader.readUInt32()
+        guard nkeys == 1 else {
+            throw AdapterError.keyParseFailed(reason: "expected exactly one key")
+        }
+        _ = try reader.readSSHString() // public key blob
+        let section = try reader.readSSHString()
+        var inner = AdapterASN1Reader(section)
+        let checkA = try inner.readUInt32()
+        let checkB = try inner.readUInt32()
+        guard checkA == checkB else {
+            throw AdapterError.keyParseFailed(reason: "checkint mismatch")
+        }
+        let keyType = String(decoding: try inner.readSSHString(), as: UTF8.self)
         guard keyType == "ssh-ed25519" else {
             throw AdapterError.keyParseFailed(reason: "unsupported key type \(keyType)")
         }
-        _ = try reader.readString() // public key (32 bytes)
-        let secret = try reader.readString()
+        _ = try inner.readSSHString() // public key (32 bytes)
+        let secret = try inner.readSSHString()
         guard secret.count == 64 else {
             throw AdapterError.keyParseFailed(reason: "bad ed25519 secret length")
         }
-        // Best-effort checkint consistency: the 32-bit check value repeats
-        // after the comment string.
-        _ = try reader.readString()
-        if let checkA = try? reader.readUInt32(), let checkB = try? reader.readUInt32() {
-            guard checkA == checkB else {
-                throw AdapterError.keyParseFailed(reason: "checkint mismatch")
-            }
-        }
-        return try Curve25519.Signing.PrivateKey(rawRepresentation: secret.prefix(32))
+        return try Curve25519.Signing.PrivateKey(rawRepresentation: Data(secret.prefix(32)))
     }
 
     /// PKCS#8: SEQUENCE { INTEGER 0,
@@ -623,14 +567,14 @@ private final class SubsystemChannelHandler: ChannelInboundHandler {
             context.fireChannelRead(data)
             return
         }
-        let payload = bytes.getBytes(length: bytes.readableBytes) ?? Data()
+        let payload = Data(bytes.getBytes(at: bytes.readerIndex, length: bytes.readableBytes) ?? [])
         let kind: SSHChannelDataKind
         switch channelData.type {
         case .channel:
             kind = .stdout
         case .stdErr:
             kind = .stderr
-        case .ext:
+        default:
             kind = .ext
         }
         self.onData(kind, payload)
@@ -653,7 +597,6 @@ private final class SubsystemChannelHandler: ChannelInboundHandler {
 
     func handlerRemoved(context: ChannelHandlerContext) {
         self.complete()
-        context.fireHandlerRemoved()
     }
 
     private func complete() {
@@ -715,14 +658,14 @@ private final class ExecChannelHandler: ChannelInboundHandler {
             context.fireChannelRead(data)
             return
         }
-        let payload = bytes.getBytes(length: bytes.readableBytes) ?? Data()
+        let payload = Data(bytes.getBytes(at: bytes.readerIndex, length: bytes.readableBytes) ?? [])
         let kind: SSHChannelDataKind
         switch channelData.type {
         case .channel:
             kind = .stdout
         case .stdErr:
             kind = .stderr
-        case .ext:
+        default:
             kind = .ext
         }
         self.onData(kind, payload)
@@ -745,7 +688,102 @@ private final class ExecChannelHandler: ChannelInboundHandler {
 
     func handlerRemoved(context: ChannelHandlerContext) {
         self.complete()
-        context.fireHandlerRemoved()
+    }
+
+    private func complete() {
+        self.lock.lock()
+        guard !self.completed else {
+            self.lock.unlock()
+            return
+        }
+        self.completed = true
+        let code = self.exitCode
+        self.lock.unlock()
+        self.onExit(code)
+    }
+}
+
+// MARK: - Shell channel handler
+
+/// Handler attached to a shell child channel. Requests a PTY and then an
+/// interactive shell when the channel becomes active, forwards raw
+/// `SSHChannelData` to `onData`, and reports the exit status (or -1 if the
+/// channel closed without one) via `onExit`.
+private final class ShellChannelHandler: ChannelInboundHandler {
+    typealias InboundIn = SSHChannelData
+    typealias InboundOut = SSHChannelData
+
+    private let onData: @Sendable (SSHChannelDataKind, Data) -> Void
+    private let onExit: @Sendable (Int32) -> Void
+
+    private let lock = NSLock()
+    private var exitCode: Int32 = -1
+    private var completed = false
+    private var requestSent = false
+
+    init(onData: @escaping @Sendable (SSHChannelDataKind, Data) -> Void,
+         onExit: @escaping @Sendable (Int32) -> Void) {
+        self.onData = onData
+        self.onExit = onExit
+    }
+
+    func channelActive(context: ChannelHandlerContext) {
+        self.lock.lock()
+        let send = !self.requestSent
+        if send { self.requestSent = true }
+        self.lock.unlock()
+        if send {
+            let pty = SSHChannelRequestEvent.PseudoTerminalRequest(
+                wantReply: false,
+                term: "xterm-256color",
+                terminalCharacterWidth: 80,
+                terminalRowHeight: 24,
+                terminalPixelWidth: 0,
+                terminalPixelHeight: 0,
+                terminalModes: SSHTerminalModes([:])
+            )
+            context.triggerUserOutboundEvent(pty)
+            context.triggerUserOutboundEvent(SSHChannelRequestEvent.ShellRequest(wantReply: false))
+        }
+        context.fireChannelActive()
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let channelData = self.unwrapInboundIn(data)
+        guard case .byteBuffer(let bytes) = channelData.data else {
+            context.fireChannelRead(data)
+            return
+        }
+        let payload = Data(bytes.getBytes(at: bytes.readerIndex, length: bytes.readableBytes) ?? [])
+        let kind: SSHChannelDataKind
+        switch channelData.type {
+        case .channel:
+            kind = .stdout
+        case .stdErr:
+            kind = .stderr
+        default:
+            kind = .ext
+        }
+        self.onData(kind, payload)
+        context.fireChannelRead(data)
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if let exit = event as? SSHChannelRequestEvent.ExitStatus {
+            self.lock.lock()
+            self.exitCode = Int32(exit.exitStatus)
+            self.lock.unlock()
+        }
+        context.fireUserInboundEventTriggered(event)
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        self.complete()
+        context.fireChannelInactive()
+    }
+
+    func handlerRemoved(context: ChannelHandlerContext) {
+        self.complete()
     }
 
     private func complete() {
@@ -864,7 +902,7 @@ private final class ChannelProviderSerialExecutor: @unchecked Sendable {
 
     /// Run a closure serialized with all other queued work, returning its
     /// result. The body must not call back into this executor.
-    func run<T: Sendable>(_ body: () throws -> T) async rethrows -> T {
+    func run<T: Sendable>(_ body: () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             self.queue {
                 do {
@@ -873,7 +911,7 @@ private final class ChannelProviderSerialExecutor: @unchecked Sendable {
                     continuation.resume(throwing: error)
                 }
             }
-            _ = try? self.pump()
+            _ = self.pump()
         }
     }
 }
@@ -927,10 +965,10 @@ private struct AdapterASN1Reader {
         return Data(self.data[self.index..<(self.index + count)])
     }
 
-    mutating func readString() throws -> String {
-        let length = try readLength()
-        let bytes = try readBytes(length)
-        return String(decoding: bytes, as: UTF8.self)
+    /// Read an SSH string (uint32 length + bytes).
+    mutating func readSSHString() throws -> Data {
+        let length = try readUInt32()
+        return try readBytes(Int(length))
     }
 
     mutating func readUInt32() throws -> UInt32 {

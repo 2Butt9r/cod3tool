@@ -103,17 +103,17 @@ public final class TerminalSession: @unchecked Sendable {
     /// been sent. May be called from a background thread.
     public var onReady: (() -> Void)?
 
-    private let transport: Transport
+    private var transport: Transport
     private let username: String
     private let privateKey: NIOSSHPrivateKey
     private let hostKeyPolicy: HostKeyPolicy
 
     private let executor = TerminalSerialExecutor()
-    private let stateLock = NSLock()
+    let stateLock = NSLock()
     private var channel: EmbeddedChannel?
     private var childChannel: Channel?
     private var closed = false
-    private var firstError: Error?
+    var firstError: Error?
 
     /// Create a session. The transport is not connected yet; call
     /// `connect()`.
@@ -152,8 +152,10 @@ public final class TerminalSession: @unchecked Sendable {
         self.stateLock.unlock()
         if existingChannel != nil { return }
 
-        let readyFuture: EventLoopFuture<Void> = try await executor.run {
-            guard self.channel == nil else { return self.channel!.eventLoop.makeSucceededFuture(()) }
+        let readyFuture: EventLoopFuture<Void> = try await executor.run { () -> EventLoopFuture<Void> in
+            if let existing = self.channel {
+                return existing.eventLoop.makeSucceededFuture(())
+            }
             guard !self.closed else { throw SessionError.alreadyClosed }
 
             let channel = EmbeddedChannel(handler: TerminalPipelineObserver(self))
@@ -218,7 +220,7 @@ public final class TerminalSession: @unchecked Sendable {
                 readyPromise.fail(SessionError.notConnected)
             }
 
-            return readyPromise.futureResult.assumeIsolatedUnsafeUnchecked()
+            return readyPromise.futureResult
         }
 
         // Wire the transport BEFORE awaiting readiness: inbound chunks must
@@ -248,12 +250,11 @@ public final class TerminalSession: @unchecked Sendable {
     public func write(_ data: Data) async throws {
         let childChannel = self.childChannel
         guard let childChannel else { throw SessionError.notConnected }
-        let future = childChannel.eventLoop.makeFuture(of: Void.self)
         var buffer = childChannel.allocator.buffer(capacity: data.count)
         buffer.writeBytes(data)
-        childChannel.writeAndFlush(NIOAny(buffer), promise: future)
+        let payload = SSHChannelData(type: .channel, data: .byteBuffer(buffer))
         do {
-            try await future.get()
+            try await childChannel.writeAndFlush(NIOAny(payload)).get()
         } catch {
             throw SessionError.channelClosed
         }
@@ -264,16 +265,14 @@ public final class TerminalSession: @unchecked Sendable {
     public func resize(cols: UInt16, rows: UInt16) async throws {
         let childChannel = self.childChannel
         guard let childChannel else { throw SessionError.notConnected }
-        let request = SSHChannelRequestEvent.WindowChange(
-            cols: cols,
-            rows: rows,
-            xpixel: 0,
-            ypixel: 0
+        let request = SSHChannelRequestEvent.WindowChangeRequest(
+            terminalCharacterWidth: Int(cols),
+            terminalRowHeight: Int(rows),
+            terminalPixelWidth: 0,
+            terminalPixelHeight: 0
         )
-        let future = childChannel.eventLoop.makeFuture(of: Void.self)
-        childChannel.writeAndFlush(NIOAny(request), promise: future)
         do {
-            try await future.get()
+            try await childChannel.triggerUserOutboundEvent(request).get()
         } catch {
             throw SessionError.channelClosed
         }
@@ -293,7 +292,7 @@ public final class TerminalSession: @unchecked Sendable {
             // Close the child (shell) channel first so the remote shell
             // gets a clean channel close, then the main channel.
             if let child {
-                _ = child.close()
+                child.close(promise: nil)
             }
             if let channel = self.channel {
                 try? channel.finish()
@@ -337,7 +336,7 @@ public final class TerminalSession: @unchecked Sendable {
         guard let channel = self.channel else { return }
         while let buffer = try? channel.readOutbound(as: ByteBuffer.self) {
             guard buffer.readableBytes > 0 else { continue }
-            let bytes = buffer.getBytes(length: buffer.readableBytes) ?? Data()
+            let bytes = Data(buffer.getBytes(at: buffer.readerIndex, length: buffer.readableBytes) ?? [])
             Task { [transport] in
                 try? await transport.send(bytes)
             }
@@ -360,10 +359,7 @@ public final class TerminalSession: @unchecked Sendable {
     /// `SSHChannelProviderAdapter.parseEd25519Key`, both private.)
     static func parseEd25519Key(pem: String) throws -> NIOSSHPrivateKey {
         let base64 = try extractPEMBase64(pem: pem)
-        let der: Data
-        do {
-            der = try Data(base64Encoded: base64)
-        } catch {
+        guard let der = Data(base64Encoded: base64) else {
             throw SessionError.keyParseFailed(reason: "invalid base64 in PEM body")
         }
         let key: Curve25519.Signing.PrivateKey
@@ -396,37 +392,47 @@ public final class TerminalSession: @unchecked Sendable {
         return body
     }
 
-    /// OpenSSH private key format:
-    /// checkint(4) checkint(4) "openssh-key-v1\0" then the key blob:
-    /// string "ssh-ed25519", string pubkey(32), string secret(64),
-    /// string comment, then two repeated checkint(4) values and padding.
+    /// OpenSSH private key format (unencrypted only):
+    /// "openssh-key-v1\0", string ciphername ("none"), string kdfname
+    /// ("none"), string kdfoptions, uint32 nkeys, string publickey blob,
+    /// string private section { uint32 checkint x2, string keytype,
+    /// string pubkey, string secret(64), string comment, padding }.
+    /// SSH strings are uint32 length + bytes.
     private static func parseOpenSSHPrivateKey(_ der: Data) throws -> Curve25519.Signing.PrivateKey {
         var reader = TerminalASN1Reader(der)
-        _ = try reader.readUInt32()
-        _ = try reader.readUInt32()
         let magic = try reader.readBytes(15)
         guard magic == Data([0x6f, 0x70, 0x65, 0x6e, 0x73, 0x73, 0x68, 0x2d,
                              0x6b, 0x65, 0x79, 0x2d, 0x76, 0x31, 0x00]) else {
             throw SessionError.keyParseFailed(reason: "not an OpenSSH private key")
         }
-        let keyType = try reader.readString()
+        let cipher = String(decoding: try reader.readSSHString(), as: UTF8.self)
+        guard cipher == "none" else {
+            throw SessionError.keyParseFailed(reason: "encrypted OpenSSH keys are not supported")
+        }
+        _ = try reader.readSSHString() // kdfname
+        _ = try reader.readSSHString() // kdfoptions
+        let nkeys = try reader.readUInt32()
+        guard nkeys == 1 else {
+            throw SessionError.keyParseFailed(reason: "expected exactly one key")
+        }
+        _ = try reader.readSSHString() // public key blob
+        let section = try reader.readSSHString()
+        var inner = TerminalASN1Reader(section)
+        let checkA = try inner.readUInt32()
+        let checkB = try inner.readUInt32()
+        guard checkA == checkB else {
+            throw SessionError.keyParseFailed(reason: "checkint mismatch")
+        }
+        let keyType = String(decoding: try inner.readSSHString(), as: UTF8.self)
         guard keyType == "ssh-ed25519" else {
             throw SessionError.keyParseFailed(reason: "unsupported key type \(keyType)")
         }
-        _ = try reader.readString() // public key (32 bytes)
-        let secret = try reader.readString()
+        _ = try inner.readSSHString() // public key (32 bytes)
+        let secret = try inner.readSSHString()
         guard secret.count == 64 else {
             throw SessionError.keyParseFailed(reason: "bad ed25519 secret length")
         }
-        // Best-effort checkint consistency: the 32-bit check value repeats
-        // after the comment string.
-        _ = try reader.readString()
-        if let checkA = try? reader.readUInt32(), let checkB = try? reader.readUInt32() {
-            guard checkA == checkB else {
-                throw SessionError.keyParseFailed(reason: "checkint mismatch")
-            }
-        }
-        return try Curve25519.Signing.PrivateKey(rawRepresentation: secret.prefix(32))
+        return try Curve25519.Signing.PrivateKey(rawRepresentation: Data(secret.prefix(32)))
     }
 
     /// PKCS#8: SEQUENCE { INTEGER 0,
@@ -533,10 +539,19 @@ private final class ShellChannelHandler: ChannelInboundHandler {
         if fireReady { self.readyFired = true }
         self.lock.unlock()
         if send {
-            // Request an interactive shell (allocates a PTY on the
-            // remote side). Not a subsystem, not an exec.
-            let request = SSHChannelRequestEvent.Shell(wantReply: false)
-            context.triggerUserOutboundEvent(request)
+            // Request a PTY, then an interactive shell. Not a
+            // subsystem, not an exec.
+            let pty = SSHChannelRequestEvent.PseudoTerminalRequest(
+                wantReply: false,
+                term: "xterm-256color",
+                terminalCharacterWidth: 80,
+                terminalRowHeight: 24,
+                terminalPixelWidth: 0,
+                terminalPixelHeight: 0,
+                terminalModes: SSHTerminalModes([:])
+            )
+            context.triggerUserOutboundEvent(pty)
+            context.triggerUserOutboundEvent(SSHChannelRequestEvent.ShellRequest(wantReply: false))
         }
         if fireReady {
             self.onReady()
@@ -550,7 +565,7 @@ private final class ShellChannelHandler: ChannelInboundHandler {
             context.fireChannelRead(data)
             return
         }
-        let payload = bytes.getBytes(length: bytes.readableBytes) ?? Data()
+        let payload = Data(bytes.getBytes(at: bytes.readerIndex, length: bytes.readableBytes) ?? [])
         // Forward everything (stdout, stderr, ext) to the terminal; the
         // terminal treats them the same way.
         self.onOutput(payload)
@@ -573,7 +588,6 @@ private final class ShellChannelHandler: ChannelInboundHandler {
 
     func handlerRemoved(context: ChannelHandlerContext) {
         self.complete()
-        context.fireHandlerRemoved()
     }
 
     private func complete() {
@@ -692,7 +706,7 @@ private final class TerminalSerialExecutor: @unchecked Sendable {
 
     /// Run a closure serialized with all other queued work, returning its
     /// result. The body must not call back into this executor.
-    func run<T>(_ body: () throws -> T) async rethrows -> T {
+    func run<T>(_ body: () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             self.queue {
                 do {
@@ -701,7 +715,7 @@ private final class TerminalSerialExecutor: @unchecked Sendable {
                     continuation.resume(throwing: error)
                 }
             }
-            _ = try? self.pump()
+            _ = self.pump()
         }
     }
 }
@@ -756,10 +770,10 @@ private struct TerminalASN1Reader {
         return Data(self.data[self.index..<(self.index + count)])
     }
 
-    mutating func readString() throws -> String {
-        let length = try readLength()
-        let bytes = try readBytes(length)
-        return String(decoding: bytes, as: UTF8.self)
+    /// Read an SSH string (uint32 length + bytes).
+    mutating func readSSHString() throws -> Data {
+        let length = try readUInt32()
+        return try readBytes(Int(length))
     }
 
     mutating func readUInt32() throws -> UInt32 {

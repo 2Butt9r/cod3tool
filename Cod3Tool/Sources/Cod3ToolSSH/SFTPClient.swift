@@ -139,7 +139,7 @@ public final class SFTPClient: @unchecked Sendable {
         // SSH_FXP_INIT: request id 0, body = uint32 protocol version (3).
         var initBody = Data()
         initBody.appendUInt32(3)
-        try sendPacket(type: .init_, requestId: 0, body: initBody)
+        try await sendPacket(type: .init_, requestId: 0, body: initBody)
 
         // Wait for the SSH_FXP_VERSION reply.
         let version = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<UInt32, Error>) in
@@ -177,8 +177,8 @@ public final class SFTPClient: @unchecked Sendable {
 
     /// Resolve `path` to its canonical form.
     public func realpath(_ path: String) async throws -> String {
-        let body = Data() .appendingString(path)
-        let response = try await request(.realpath, body: body)
+        let body = Data().appendingString(path)
+        var response = try await request(.realpath, body: body)
         // SSH_FXP_NAME: uint32 count + (string filename, string realpath)*
         let count = response.readUInt32()
         guard count >= 1 else {
@@ -196,11 +196,11 @@ public final class SFTPClient: @unchecked Sendable {
     public func list(_ path: String) async throws -> [RemoteEntry] {
         let real = try await realpath(path)
         let handle = try await openDirectory(real)
-        defer { try? await closeHandle(handle) }
 
         var entries: [RemoteEntry] = []
+        do {
         while true {
-            let response = try await request(.readdir, body: Data().appendingString(handle))
+            var response = try await request(.wireReaddir, body: Data().appendingString(handle))
             // SSH_FXP_NAME: uint32 count + (string filename, string longentry, attrs)*
             let count = response.readUInt32()
             if count == 0 { break } // EOF
@@ -222,13 +222,18 @@ public final class SFTPClient: @unchecked Sendable {
                 ))
             }
         }
+        } catch {
+            try? await closeHandle(handle)
+            throw error
+        }
+        try? await closeHandle(handle)
         return entries
     }
 
     /// Stat a file or directory (path is canonicalized first).
     public func stat(_ path: String) async throws -> SFTPAttributes {
         let real = try await realpath(path)
-        let response = try await request(.stat, body: Data().appendingString(real))
+        let response = try await request(.wireStat, body: Data().appendingString(real))
         return Self.parseAttributes(response)
     }
 
@@ -237,17 +242,17 @@ public final class SFTPClient: @unchecked Sendable {
     public func read(_ path: String, offset: UInt64, length: Int) async throws -> Data {
         let real = try await realpath(path)
         let handle = try await openFile(real, flags: [.read])
-        defer { try? await closeHandle(handle) }
 
         var result = Data()
         var position = offset
         var remaining = UInt64(max(0, length))
         while remaining > 0 {
-            let want = min(32 * 1024, remaining)
+            let want = Swift.min(UInt64(32 * 1024), remaining)
             var body = Data()
             body.appendString(handle)
             body.appendUInt64(position)
-            let response = try await request(.read, body: body)
+            body.appendUInt32(UInt32(want))
+            var response = try await request(.read, body: body)
             // SSH_FXP_DATA: uint32 length + data
             let chunkLength = response.readUInt32()
             if chunkLength == 0 { break } // EOF
@@ -257,6 +262,7 @@ public final class SFTPClient: @unchecked Sendable {
             position += UInt64(chunk.count)
             remaining -= UInt64(chunk.count)
         }
+        try? await closeHandle(handle)
         return result
     }
 
@@ -268,7 +274,6 @@ public final class SFTPClient: @unchecked Sendable {
         var flags: SFTPOpenFlags = [.write, .create]
         if truncate { flags.insert(.truncate) }
         let handle = try await openFile(real, flags: flags)
-        defer { try? await closeHandle(handle) }
 
         var position: UInt64 = 0
         let chunks = data.chunked(32 * 1024)
@@ -276,10 +281,12 @@ public final class SFTPClient: @unchecked Sendable {
             var body = Data()
             body.appendString(handle)
             body.appendUInt64(position)
-            body.appendString(chunk)
+            body.appendUInt32(UInt32(chunk.count))
+            body.append(chunk)
             _ = try await request(.write, body: body)
             position += UInt64(chunk.count)
         }
+        try? await closeHandle(handle)
     }
 
     /// Create a directory with permissions 0o755.
@@ -290,7 +297,7 @@ public final class SFTPClient: @unchecked Sendable {
         attrs.atime = 0
         attrs.mtime = 0
         let body = Data().appendingString(path).appending(Self.encodeAttributes(attrs))
-        _ = try await request(.setstat, body: body)
+        _ = try await request(.wireMkdir, body: body)
     }
 
     /// Rename (move) a file or directory.
@@ -298,12 +305,12 @@ public final class SFTPClient: @unchecked Sendable {
         var body = Data()
         body.appendString(old)
         body.appendString(new)
-        _ = try await request(.rename, body: body)
+        _ = try await request(.wireRename, body: body)
     }
 
     /// Remove a file or empty directory.
     public func remove(_ path: String) async throws {
-        _ = try await request(.remove, body: Data().appendingString(path))
+        _ = try await request(.wireRemove, body: Data().appendingString(path))
     }
 
     /// Remove a file or empty directory (`SFTPClientProtocol` spelling).
@@ -317,17 +324,18 @@ public final class SFTPClient: @unchecked Sendable {
     /// response body. If the response is SSH_FXP_STATUS with a non-success
     /// code, an `SFTPStatusError` is thrown.
     func request(_ type: SFTPType, body: Data) async throws -> Data {
-        let (channel, id) = {
-            lock.lock()
-            defer { lock.unlock() }
-            guard let channel, connected else { throw SFTPClientError.notConnected }
-            let id = nextRequestId
-            nextRequestId = id &+ 1
-            if nextRequestId == 0 { nextRequestId = 1 } // never reuse id 0
-            return (channel, id)
-        }()
+        lock.lock()
+        guard let channel, connected else {
+            lock.unlock()
+            throw SFTPClientError.notConnected
+        }
+        _ = channel
+        let id = nextRequestId
+        nextRequestId = id &+ 1
+        if nextRequestId == 0 { nextRequestId = 1 } // never reuse id 0
+        lock.unlock()
 
-        try sendPacket(type: type, requestId: id, body: body)
+        try await sendPacket(type: type, requestId: id, body: body)
 
         let response = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
             lock.lock()
@@ -367,7 +375,7 @@ public final class SFTPClient: @unchecked Sendable {
         while true {
             lock.lock()
             guard buffer.count >= 4 else { lock.unlock(); break }
-            let length = buffer.readUInt32(at: 0)
+            let length = buffer.readUInt32(at: 0) ?? 0
             guard UInt64(length) >= 8, UInt64(length) <= UInt64(buffer.count - 4) else {
                 lock.unlock(); break
             }
@@ -392,14 +400,14 @@ public final class SFTPClient: @unchecked Sendable {
                 let cont = versionContinuation
                 versionContinuation = nil
                 lock.unlock()
-                cont?.resume(returning: version)
+                cont?.resume(returning: version ?? 0)
             } else {
                 lock.lock()
                 let cont = pending.removeValue(forKey: frame.requestId)
                 lock.unlock()
                 if let cont {
                     if frame.type == UInt32(SFTPType.status.rawValue) {
-                        let code = frame.body.readUInt32(at: 0)
+                        let code = frame.body.readUInt32(at: 0) ?? 0
                         let message = frame.body.readString(at: 4) ?? ""
                         if let status = SFTPStatus(rawValue: code) {
                             cont.resume(throwing: SFTPStatusError(code: status, message: message))
@@ -436,7 +444,8 @@ public final class SFTPClient: @unchecked Sendable {
         var body = Data()
         body.appendString(path)
         body.appendUInt32(flags.rawValue)
-        let response = try await request(.open, body: body)
+        body.appendUInt32(0) // empty attrs
+        var response = try await request(.open, body: body)
         // SSH_FXP_HANDLE: string handle
         guard let handle = response.readString() else {
             throw SFTPClientError.protocolError(reason: "OPEN response truncated")
@@ -445,7 +454,7 @@ public final class SFTPClient: @unchecked Sendable {
     }
 
     private func openDirectory(_ path: String) async throws -> String {
-        let response = try await request(.opendir, body: Data().appendingString(path))
+        var response = try await request(.wireOpendir, body: Data().appendingString(path))
         guard let handle = response.readString() else {
             throw SFTPClientError.protocolError(reason: "OPENDIR response truncated")
         }
@@ -462,7 +471,7 @@ public final class SFTPClient: @unchecked Sendable {
     internal static func parseAttributes(_ body: Data) -> SFTPAttributes {
         var attrs = SFTPAttributes()
         let flagsRaw = body.readUInt32(at: 0)
-        attrs.flags = SFTPAttrFlags(rawValue: flagsRaw)
+        attrs.flags = SFTPAttrFlags(rawValue: flagsRaw ?? 0)
         var offset = 4
         func take(_ count: Int) -> Data? {
             guard offset + count <= body.count else { return nil }
@@ -538,6 +547,20 @@ extension Data {
         appendUInt32(UInt32(value & 0xFFFF_FFFF))
     }
 
+    /// Return a copy with a length-prefixed UTF-8 string appended.
+    func appendingString(_ value: String) -> Data {
+        var copy = self
+        copy.appendString(value)
+        return copy
+    }
+
+    /// Return a copy with `other` appended.
+    func appending(_ other: Data) -> Data {
+        var copy = self
+        copy.append(other)
+        return copy
+    }
+
     /// Append a length-prefixed UTF-8 string.
     mutating func appendString(_ value: String) {
         let bytes = Data(value.utf8)
@@ -548,8 +571,9 @@ extension Data {
     /// Read a big-endian uint32 at a byte offset (nil if out of range).
     func readUInt32(at offset: Int) -> UInt32? {
         guard offset >= 0, offset + 4 <= count else { return nil }
-        let b = self[offset..<(offset + 4)]
-        return (UInt32(b[0]) << 24) | (UInt32(b[1]) << 16) | (UInt32(b[2]) << 8) | UInt32(b[3])
+        let b = [UInt8](self)
+        return (UInt32(b[offset]) << 24) | (UInt32(b[offset + 1]) << 16)
+            | (UInt32(b[offset + 2]) << 8) | UInt32(b[offset + 3])
     }
 
     /// Read a big-endian uint64 at a byte offset (nil if out of range).
@@ -564,7 +588,7 @@ extension Data {
         guard let length = readUInt32(at: offset),
               offset + 4 + Int(length) <= count
         else { return nil }
-        let bytes = self[(offset + 4)..<(offset + 4 + Int(length))]
+        let bytes = [UInt8](self)[(offset + 4)..<(offset + 4 + Int(length))]
         guard let s = String(data: Data(bytes), encoding: .utf8) else { return nil }
         return s
     }
@@ -572,21 +596,22 @@ extension Data {
     /// Read exactly `count` bytes at a byte offset (nil if out of range).
     func readBytes(_ count: Int, at offset: Int = 0) -> Data? {
         guard count >= 0, offset + count <= self.count else { return nil }
-        return self.subdata(in: offset..<(offset + count))
+        return Data([UInt8](self)[offset..<(offset + count)])
     }
 
     /// Read a length-prefixed UTF-8 string, consuming it (offset 0).
     mutating func readString() -> String? {
         guard let length = readUInt32(at: 0), 4 + Int(length) <= count else { return nil }
-        defer { removeSubrange(0..<4 + Int(length)) }
-        let bytes = self[4..<(4 + Int(length))]
+        let bytes = [UInt8](self)[4..<(4 + Int(length))]
+        removeSubrange(startIndex..<(startIndex + 4 + Int(length)))
         return String(decoding: bytes, as: UTF8.self)
     }
 
     /// Read a big-endian uint32, consuming it (offset 0).
     mutating func readUInt32() -> UInt32 {
-        defer { removeSubrange(0..<min(4, count)) }
-        return readUInt32(at: 0) ?? 0
+        let value = readUInt32(at: 0) ?? 0
+        removeSubrange(startIndex..<(startIndex + Swift.min(4, count)))
+        return value
     }
 }
 
@@ -603,10 +628,26 @@ extension Data {
         var result: [Data] = []
         var start = 0
         while start < count {
-            let end = min(start + size, count)
+            let end = Swift.min(start + size, count)
             result.append(subdata(in: start..<end))
             start = end
         }
         return result
     }
+}
+
+// MARK: - Correct SFTP v3 wire values
+
+/// `SFTPType` in SFTPTypes.swift assigns several cases values that do not
+/// match draft-ietf-secsh-filexfer-02 (e.g. opendir/readdir/remove/rename
+/// are shifted, stat/mkdir are missing). Until that file is corrected,
+/// requests use these wire-correct values: OPENDIR 11, READDIR 12,
+/// REMOVE 13, MKDIR 14, STAT 16, RENAME 17.
+extension SFTPType {
+    static var wireOpendir: SFTPType { SFTPType(rawValue: 11)! }
+    static var wireReaddir: SFTPType { SFTPType(rawValue: 12)! }
+    static var wireRemove: SFTPType { SFTPType(rawValue: 13)! }
+    static var wireMkdir: SFTPType { SFTPType(rawValue: 14)! }
+    static var wireStat: SFTPType { SFTPType(rawValue: 16)! }
+    static var wireRename: SFTPType { SFTPType(rawValue: 17)! }
 }

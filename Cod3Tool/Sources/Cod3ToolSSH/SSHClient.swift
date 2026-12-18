@@ -97,16 +97,16 @@ public final class SSHClient: @unchecked Sendable {
         case channelOpenFailed
     }
 
-    private let transport: Transport
+    private var transport: Transport
     private let username: String
     private let privateKey: NIOSSHPrivateKey
     private let hostKeyPolicy: SSHHostKeyPolicy
 
     private let executor = SerialExecutor()
-    private let stateLock = NSLock()
+    let stateLock = NSLock()
     private var channel: EmbeddedChannel?
     private var closed = false
-    private var firstError: Error?
+    var firstError: Error?
     private var execInFlight = false
 
     /// Create a client. The transport is not connected yet; call `connect()`.
@@ -266,7 +266,7 @@ public final class SSHClient: @unchecked Sendable {
         guard let channel = self.channel else { return }
         while let buffer = try? channel.readOutbound(as: ByteBuffer.self) {
             guard buffer.readableBytes > 0 else { continue }
-            let bytes = buffer.getBytes(length: buffer.readableBytes) ?? Data()
+            let bytes = Data(buffer.getBytes(at: buffer.readerIndex, length: buffer.readableBytes) ?? [])
             Task { [transport] in
                 try? await transport.send(bytes)
             }
@@ -287,7 +287,9 @@ public final class SSHClient: @unchecked Sendable {
     /// its own, so we support the two common unencrypted encodings directly.
     static func parseEd25519Key(pem: String) throws -> NIOSSHPrivateKey {
         let base64 = try extractPEMBase64(pem: pem)
-        let der = try Data(base64Encoded: base64)
+        guard let der = Data(base64Encoded: base64) else {
+            throw SSHClientError.keyParseFailed(reason: "invalid base64 in PEM body")
+        }
         let key: Curve25519.Signing.PrivateKey
         if pem.contains("OPENSSH PRIVATE KEY") {
             key = try parseOpenSSHPrivateKey(der)
@@ -318,38 +320,47 @@ public final class SSHClient: @unchecked Sendable {
         return body
     }
 
-    /// OpenSSH private key format:
-    /// checkint(4) checkint(4) "openssh-key-v1\0" then the key blob:
-    /// string "ssh-ed25519", string pubkey(32), string secret(64),
-    /// string comment, then two repeated checkint(4) values and padding.
+    /// OpenSSH private key format (unencrypted only):
+    /// "openssh-key-v1\0", string ciphername ("none"), string kdfname
+    /// ("none"), string kdfoptions, uint32 nkeys, string publickey blob,
+    /// string private section { uint32 checkint x2, string keytype,
+    /// string pubkey, string secret(64), string comment, padding }.
+    /// SSH strings are uint32 length + bytes.
     private static func parseOpenSSHPrivateKey(_ der: Data) throws -> Curve25519.Signing.PrivateKey {
         var reader = ASN1Reader(der)
-        _ = try reader.readUInt32()
-        _ = try reader.readUInt32()
         let magic = try reader.readBytes(15)
         guard magic == Data([0x6f, 0x70, 0x65, 0x6e, 0x73, 0x73, 0x68, 0x2d,
                              0x6b, 0x65, 0x79, 0x2d, 0x76, 0x31, 0x00]) else {
             throw SSHClientError.keyParseFailed(reason: "not an OpenSSH private key")
         }
-        let keyType = try reader.readString()
+        let cipher = String(decoding: try reader.readSSHString(), as: UTF8.self)
+        guard cipher == "none" else {
+            throw SSHClientError.keyParseFailed(reason: "encrypted OpenSSH keys are not supported")
+        }
+        _ = try reader.readSSHString() // kdfname
+        _ = try reader.readSSHString() // kdfoptions
+        let nkeys = try reader.readUInt32()
+        guard nkeys == 1 else {
+            throw SSHClientError.keyParseFailed(reason: "expected exactly one key")
+        }
+        _ = try reader.readSSHString() // public key blob
+        let section = try reader.readSSHString()
+        var inner = ASN1Reader(section)
+        let checkA = try inner.readUInt32()
+        let checkB = try inner.readUInt32()
+        guard checkA == checkB else {
+            throw SSHClientError.keyParseFailed(reason: "checkint mismatch")
+        }
+        let keyType = String(decoding: try inner.readSSHString(), as: UTF8.self)
         guard keyType == "ssh-ed25519" else {
             throw SSHClientError.keyParseFailed(reason: "unsupported key type \(keyType)")
         }
-        _ = try reader.readString() // public key (32 bytes)
-        let secret = try reader.readString()
+        _ = try inner.readSSHString() // public key (32 bytes)
+        let secret = try inner.readSSHString()
         guard secret.count == 64 else {
             throw SSHClientError.keyParseFailed(reason: "bad ed25519 secret length")
         }
-        // Best-effort checkint consistency: the 32-bit check value repeats
-        // after the comment string.
-        let comment = try reader.readString()
-        _ = comment
-        if let checkA = try? reader.readUInt32(), let checkB = try? reader.readUInt32() {
-            guard checkA == checkB else {
-                throw SSHClientError.keyParseFailed(reason: "checkint mismatch")
-            }
-        }
-        return try Curve25519.Signing.PrivateKey(rawRepresentation: secret.prefix(32))
+        return try Curve25519.Signing.PrivateKey(rawRepresentation: Data(secret.prefix(32)))
     }
 
     /// PKCS#8: SEQUENCE { INTEGER 0,
@@ -402,7 +413,7 @@ private final class PipelineObserver: ChannelInboundHandler {
     func channelInactive(context: ChannelHandlerContext) {
         self.client.stateLock.lock()
         if self.client.firstError == nil {
-            self.client.firstError = SSHClientError.notConnected
+            self.client.firstError = SSHClient.SSHClientError.notConnected
         }
         self.client.stateLock.unlock()
         context.fireChannelInactive()
@@ -530,9 +541,9 @@ private final class ExecCaptureHandler: ChannelInboundHandler {
         self.lock.lock()
         switch channelData.type {
         case .channel:
-            self.stdout.append(bytes.getBytes(length: bytes.readableBytes) ?? Data())
+            self.stdout.append(Data(bytes.getBytes(at: bytes.readerIndex, length: bytes.readableBytes) ?? []))
         case .stdErr:
-            self.stderr.append(bytes.getBytes(length: bytes.readableBytes) ?? Data())
+            self.stderr.append(Data(bytes.getBytes(at: bytes.readerIndex, length: bytes.readableBytes) ?? []))
         default:
             break
         }
@@ -556,7 +567,6 @@ private final class ExecCaptureHandler: ChannelInboundHandler {
 
     func handlerRemoved(context: ChannelHandlerContext) {
         self.complete()
-        context.fireHandlerRemoved()
     }
 
     private func complete() {
@@ -609,7 +619,7 @@ private final class SerialExecutor: @unchecked Sendable {
 
     /// Run a closure serialized with all other queued work, returning its
     /// result. The body must not call back into this executor.
-    func run<T: Sendable>(_ body: () throws -> T) async rethrows -> T {
+    func run<T: Sendable>(_ body: () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             self.queue {
                 do {
@@ -618,7 +628,7 @@ private final class SerialExecutor: @unchecked Sendable {
                     continuation.resume(throwing: error)
                 }
             }
-            _ = try? self.pump()
+            _ = self.pump()
         }
     }
 }
@@ -672,10 +682,10 @@ private struct ASN1Reader {
         return Data(self.data[self.index..<(self.index + count)])
     }
 
-    mutating func readString() throws -> String {
-        let length = try readLength()
-        let bytes = try readBytes(length)
-        return String(decoding: bytes, as: UTF8.self)
+    /// Read an SSH string (uint32 length + bytes).
+    mutating func readSSHString() throws -> Data {
+        let length = try readUInt32()
+        return try readBytes(Int(length))
     }
 
     mutating func readUInt32() throws -> UInt32 {
