@@ -41,8 +41,8 @@ struct QRCodeScanner: UIViewControllerRepresentable {
 
         func dataScanner(
             _ dataScanner: DataScannerViewController,
-            didAdd addedItems: [DataScanner.Item],
-            allItems: [DataScanner.Item]
+            didAdd addedItems: [RecognizedItem],
+            allItems: [RecognizedItem]
         ) {
             guard !handled else { return }
             for item in addedItems {
