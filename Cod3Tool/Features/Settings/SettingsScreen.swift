@@ -11,6 +11,7 @@ struct SettingsScreen: View {
     @State private var fileSizeLimitKBText: String = ""
     @State private var chunkSizeKBText: String = ""
     @State private var editorSavedMessage: String?
+    @State private var terminalFontPercent: Int = TerminalFontSettings.defaultPercent
 
     var body: some View {
         NavigationStack {
@@ -21,7 +22,32 @@ struct SettingsScreen: View {
                         .foregroundStyle(.secondary)
                 }
                 Section("視窗") {
-                    Text("編輯器 / 終端機字體大小稍後加入")
+                    HStack {
+                        Text("Terminal 字體大小")
+                        Spacer()
+                        Button {
+                            terminalFontPercent = TerminalFontSettings.decrease(terminalFontPercent)
+                            TerminalFontSettings.savePercent(terminalFontPercent)
+                        } label: {
+                            Image(systemName: "minus.circle.fill")
+                        }
+                        .disabled(terminalFontPercent <= TerminalFontSettings.minPercent)
+                        Text("\(terminalFontPercent)%")
+                            .monospacedDigit()
+                            .frame(minWidth: 44, alignment: .center)
+                        Button {
+                            terminalFontPercent = TerminalFontSettings.increase(terminalFontPercent)
+                            TerminalFontSettings.savePercent(terminalFontPercent)
+                        } label: {
+                            Image(systemName: "plus.circle.fill")
+                        }
+                        .disabled(terminalFontPercent >= TerminalFontSettings.maxPercent)
+                    }
+                    Text("編輯器字體大小稍後加入")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } footer: {
+                    Text("100% = 基礎字級（Menlo 14pt），範圍 \(TerminalFontSettings.minPercent)%–\(TerminalFontSettings.maxPercent)%。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -67,6 +93,7 @@ struct SettingsScreen: View {
                 let s = EditorSettingsStore.load()
                 fileSizeLimitKBText = String(s.fileSizeLimitKB)
                 chunkSizeKBText = String(s.chunkSizeKB)
+                terminalFontPercent = TerminalFontSettings.loadPercent()
             }
         }
     }

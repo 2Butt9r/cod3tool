@@ -1,4 +1,4 @@
-// TreeSitterHighlighter.swift
+﻿// TreeSitterHighlighter.swift
 // tree-sitter-backed tokenizer (語法高亮 todo item, option A). Plugs into the
 // `SyntaxTokenizer` protocol used by HighlightEngine, so the hybrid policy
 // (small files local, large files visible-range) is unchanged.
@@ -17,7 +17,7 @@
 //     `Bundle.module` (Package.swift: resources: [.copy("Highlighting/queries")]).
 
 import Foundation
-import TreeSitter
+import SwiftTreeSitter
 import TreeSitterSwift
 import TreeSitterJSON
 import TreeSitterHTML

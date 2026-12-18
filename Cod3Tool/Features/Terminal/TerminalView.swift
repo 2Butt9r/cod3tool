@@ -122,9 +122,10 @@ public struct TerminalView: UIViewRepresentable {
         // Dark background
         terminalView.backgroundColor = .black
 
-        // Monospaced font (Menlo 14pt, fallback to system monospaced)
-        let font = UIFont(name: "Menlo", size: 14)
-            ?? UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+        // Monospaced font sized by the user's Terminal font scale setting
+        // (100% = Menlo 14pt base; see TerminalFontSettings).
+        let font = Self.makeTerminalFont(size: TerminalFontSettings.fontSize(
+            forPercent: TerminalFontSettings.loadPercent()))
         terminalView.font = font
         terminalView.textColor = .white
 
@@ -187,7 +188,20 @@ public struct TerminalView: UIViewRepresentable {
     }
 
     public func updateUIView(_ uiView: SwiftTerm.TerminalView, context: Context) {
-        // No updates needed — terminal state is managed by the session.
+        // Apply the current Terminal font scale setting live (settings screen
+        // +/- buttons change the stored percent; SwiftUI re-runs updateUIView
+        // when the view is re-rendered after returning from settings).
+        let targetSize = CGFloat(TerminalFontSettings.fontSize(
+            forPercent: TerminalFontSettings.loadPercent()))
+        if abs((uiView.font?.pointSize ?? 0) - targetSize) > 0.5 {
+            uiView.font = Self.makeTerminalFont(size: targetSize)
+        }
+    }
+
+    /// Menlo at the given size, falling back to the system monospaced font.
+    static func makeTerminalFont(size: Double) -> UIFont {
+        UIFont(name: "Menlo", size: CGFloat(size))
+            ?? UIFont.monospacedSystemFont(ofSize: CGFloat(size), weight: .regular)
     }
 
     /// Terminal toolbar actions: copy reads the SwiftTerm selection into the

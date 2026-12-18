@@ -45,7 +45,7 @@ let package = Package(
         .target(
             name: "Cod3ToolCore",
             dependencies: [
-                .product(name: "TreeSitter", package: "SwiftTreeSitter"),
+                .product(name: "SwiftTreeSitter", package: "SwiftTreeSitter"),
                 .product(name: "TreeSitterSwift", package: "tree-sitter-swift"),
                 .product(name: "TreeSitterJSON", package: "tree-sitter-json"),
                 .product(name: "TreeSitterHTML", package: "tree-sitter-html")
