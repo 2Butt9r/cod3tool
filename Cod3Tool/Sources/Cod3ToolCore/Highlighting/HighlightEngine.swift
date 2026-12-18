@@ -292,3 +292,13 @@ private extension NSLock {
         return body()
     }
 }
+
+private extension NSString {
+    /// NSString.index(of:from:) is not available on all platforms (Linux corelibs);
+    /// provide a portable equivalent so SPM/CI builds compile everywhere.
+    func index(of search: String, from start: Int) -> Int {
+        let range = self.range(of: search, options: [], range: NSRange(location: start, length: length - start))
+        return range.location == NSNotFound ? NSNotFound : range.location
+    }
+}
+
