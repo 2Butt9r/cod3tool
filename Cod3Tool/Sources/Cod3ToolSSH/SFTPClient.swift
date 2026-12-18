@@ -157,7 +157,7 @@ public final class SFTPClient: @unchecked Sendable {
 
     /// Close the channel and drop all pending requests.
     public func disconnect() {
-        let (channel, pending) = {
+        let (channel, pending): (UInt32?, [UInt32: CheckedContinuation<Data, Error>]) = {
             lock.lock()
             defer { lock.unlock() }
             connected = false

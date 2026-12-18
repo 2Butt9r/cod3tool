@@ -706,7 +706,7 @@ private final class TerminalSerialExecutor: @unchecked Sendable {
 
     /// Run a closure serialized with all other queued work, returning its
     /// result. The body must not call back into this executor.
-    func run<T>(_ body: () throws -> T) async throws -> T {
+    func run<T>(_ body: @escaping () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             self.queue {
                 do {
