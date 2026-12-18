@@ -393,9 +393,9 @@ public struct KeyboardView: View {
     /// indent / outdent inside the "…" menu. Dismiss is pinned to the far
     /// right edge of the whole keyboard, on the top layer, never scrolled away.
     private func editorToolbar(_ m: KeyboardMetrics) -> some View {
-        EditorToolbar { action in
+        EditorToolbar(onAction: { action in
             session.handleToolbar(action)
-        } keyHeight: m.toolbarKeyHeight
+        }, keyHeight: m.toolbarKeyHeight)
     }
 
     /// Terminal toolbar (both orientations): fixed order 方向鍵（↑ ↓ ← → 一橫排）、
@@ -403,9 +403,9 @@ public struct KeyboardView: View {
     /// `Ctrl+D` / Ctrl inside the "…" menu. Dismiss is pinned to the far
     /// right edge of the whole keyboard, on the top layer, never scrolled away.
     private func terminalToolbarRow(_ m: KeyboardMetrics) -> some View {
-        TerminalToolbar { action in
+        TerminalToolbar(onAction: { action in
             session.handleToolbar(action)
-        } keyHeight: m.toolbarKeyHeight
+        }, keyHeight: m.toolbarKeyHeight)
     }
 
     // MARK: Key Builders

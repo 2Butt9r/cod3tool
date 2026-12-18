@@ -23,7 +23,7 @@ public enum FileOpenKind: Equatable, Sendable {
 
     /// Decide how to open a file given its extension ("" when it has none).
     public static func classify(extension: String) -> FileOpenKind {
-        let ext = extension.lowercased()
+        let ext = `extension`.lowercased()
         if imageExtensions.contains(ext) { return .preview }
         if previewableExtensions.contains(ext) { return .ask }
         return .editor
