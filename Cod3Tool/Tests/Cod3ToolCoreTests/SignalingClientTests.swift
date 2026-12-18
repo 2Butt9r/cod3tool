@@ -64,7 +64,7 @@ final class SignalingClientTests: XCTestCase {
     }
 
     func testChineseDescriptionTLSConnectError() {
-        let err = URLError(.tlsConnectError)
+        let err = URLError(.secureConnectionFailed)
         let desc = SignalingClient.chineseDescription(for: err)
         XCTAssertEqual(desc, "安全連線失敗，請檢查網路或稍後重試")
     }
