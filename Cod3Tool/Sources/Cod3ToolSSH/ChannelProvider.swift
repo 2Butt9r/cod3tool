@@ -274,6 +274,89 @@ public final class SSHChannelProviderAdapter: SSHChannelProvider, @unchecked Sen
         }
     }
 
+    /// Open an interactive shell session channel (requests a PTY-backed
+    /// shell on the remote). stdout/stderr chunks are delivered to
+    /// `onData`; the remote exit status (or -1 if the channel closed
+    /// without one) is delivered to `onExit`. Returns the SSH channel id.
+    public func shell(
+        onData: @escaping @Sendable (SSHChannelDataKind, Data) -> Void,
+        onExit: @escaping @Sendable (Int32) -> Void
+    ) async throws -> UInt32 {
+        let channelId: UInt32 = try await executor.run {
+            guard let channel = self.channel else { throw AdapterError.notConnected }
+            guard !self.closed else { throw AdapterError.alreadyClosed }
+
+            let promise = channel.eventLoop.makePromise(of: UInt32.self)
+            let handler = ShellChannelHandler(onData: onData, onExit: onExit)
+
+            let sshPromise = channel.eventLoop.makePromise(of: Channel.self)
+            self.sshHandler(channel).createChannel(sshPromise) { childChannel, channelType in
+                guard channelType == .session else {
+                    return channel.eventLoop.makeFailedFuture(AdapterError.channelOpenFailed)
+                }
+                return childChannel.eventLoop.makeCompletedFuture {
+                    let sync = childChannel.pipeline.syncOperations
+                    try sync.addHandler(handler)
+                }
+            }
+            sshPromise.futureResult.assumeIsolatedUnsafeUnchecked().whenSuccess { childChannel in
+                let id = UInt32(childChannel.channelID)
+                self.channelsLock.lock()
+                self.channels[id] = OpenChannel(
+                    childChannel: childChannel,
+                    onData: onData,
+                    onExit: onExit
+                )
+                self.channelsLock.unlock()
+                promise.succeed(id)
+            }
+            sshPromise.futureResult.assumeIsolatedUnsafeUnchecked().whenFailure { error in
+                self.stateLock.lock()
+                let connectionError = self.firstError
+                self.stateLock.unlock()
+                promise.fail(connectionError ?? error)
+            }
+            return promise.futureResult.assumeIsolatedUnsafeUnchecked()
+        }
+        do {
+            return try await channelId.get()
+        } catch {
+            self.stateLock.lock()
+            let connectionError = self.firstError
+            self.stateLock.unlock()
+            throw connectionError ?? error
+        }
+    }
+
+    /// Send a window-change (PTY resize) request on an open channel.
+    public func resize(_ channel: UInt32, cols: UInt16, rows: UInt16) async throws {
+        self.channelsLock.lock()
+        let openChannel = self.channels[channel]
+        self.channelsLock.unlock()
+        guard let openChannel else { throw AdapterError.channelClosed }
+
+        let request = SSHChannelRequestEvent.WindowChange(
+            cols: cols, rows: rows, xpixel: 0, ypixel: 0
+        )
+        let future = openChannel.childChannel.eventLoop.makeFuture(of: Void.self)
+        openChannel.childChannel.writeAndFlush(NIOAny(request), promise: future)
+        do {
+            try await future.get()
+        } catch {
+            throw AdapterError.channelClosed
+        }
+    }
+
+    /// Close a single channel (e.g. a terminal tab) without tearing down
+    /// the whole SSH session.
+    public func closeChannel(_ channel: UInt32) async {
+        self.channelsLock.lock()
+        let openChannel = self.channels.removeValue(forKey: channel)
+        self.channelsLock.unlock()
+        guard let openChannel else { return }
+        _ = openChannel.childChannel.close()
+    }
+
     /// Send raw bytes on an already-open channel.
     public func send(_ channel: UInt32, _ data: Data) async throws {
         self.channelsLock.lock()

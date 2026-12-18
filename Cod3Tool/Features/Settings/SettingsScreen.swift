@@ -8,6 +8,10 @@
 import SwiftUI
 
 struct SettingsScreen: View {
+    @State private var fileSizeLimitKBText: String = ""
+    @State private var chunkSizeKBText: String = ""
+    @State private var editorSavedMessage: String?
+
     var body: some View {
         NavigationStack {
             Form {
@@ -27,7 +31,20 @@ struct SettingsScreen: View {
                         .foregroundStyle(.secondary)
                 }
                 Section("預覽") {
-                    Text("檔案大小上限與外部資源設定稍後加入")
+                    TextField("檔案大小上限（KB）", text: $fileSizeLimitKBText)
+                        .keyboardType(.numberPad)
+                    TextField("分段編輯一段大小（KB）", text: $chunkSizeKBText)
+                        .keyboardType(.numberPad)
+                    Button("儲存檔案大小設定") {
+                        saveEditorSettings()
+                    }
+                    if let editorSavedMessage {
+                        Text(editorSavedMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } footer: {
+                    Text("超過上限的檔案會先警告、預設以唯讀預覽打開；可選擇分段編輯模式。預設上限 1 MB（1024 KB），一段 256 KB。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -46,7 +63,24 @@ struct SettingsScreen: View {
             }
             .navigationTitle("設定")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                let s = EditorSettingsStore.load()
+                fileSizeLimitKBText = String(s.fileSizeLimitKB)
+                chunkSizeKBText = String(s.chunkSizeKB)
+            }
         }
+    }
+
+    /// Parse and persist the file size limit / chunk size fields.
+    private func saveEditorSettings() {
+        let current = EditorSettingsStore.load()
+        let limit = Int(fileSizeLimitKBText.trimmingCharacters(in: .whitespaces)) ?? current.fileSizeLimitKB
+        let chunk = Int(chunkSizeKBText.trimmingCharacters(in: .whitespaces)) ?? current.chunkSizeKB
+        EditorSettingsStore.save(EditorSettings(
+            fileSizeLimitKB: limit > 0 ? limit : EditorSettings.defaultFileSizeLimitKB,
+            chunkSizeKB: chunk > 0 ? chunk : EditorSettings.defaultChunkSizeKB
+        ))
+        editorSavedMessage = "已儲存"
     }
 }
 

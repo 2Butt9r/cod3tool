@@ -9,6 +9,7 @@
 import Foundation
 import Combine
 import Cod3ToolSSH
+import Cod3ToolCore
 
 /// One search result, decoded from the agent's JSON line:
 /// {"path":"a/b.txt","line":12,"matchType":"content","lineContent":"..."}
@@ -89,9 +90,16 @@ final class SearchViewModel: ObservableObject {
                     guard let self, self.searchId == id else { return }
                     switch kind {
                     case .stderr:
-                        let text = String(decoding: data, as: UTF8.self)
-                            .trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !text.isEmpty { self.errorMessage = text }
+                        // Strict UTF-8: non-UTF-8 output shows an encoding
+                        // error instead of garbled text (rules.md §7).
+                        if let decoded = try? FileTextCodec.decode(data) {
+                            let text = decoded
+                                .trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !text.isEmpty { self.errorMessage = text }
+                        } else {
+                            self.errorMessage =
+                                "編碼錯誤：remote 輸出非有效 UTF-8，已拒絕顯示以避免亂碼"
+                        }
                     default:
                         self.append(data)
                     }

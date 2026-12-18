@@ -81,6 +81,33 @@ public final class SSHSessionService: @unchecked Sendable {
         try await adapter.exec(command, onData: onData, onExit: onExit)
     }
 
+    /// Open an interactive shell channel (PTY-backed) on the existing SSH
+    /// connection. stdout/stderr chunks are delivered to `onData`; the remote
+    /// exit status (or -1 if the channel closed without one) to `onExit`.
+    /// Returns the SSH channel id.
+    public func shell(
+        onData: @escaping @Sendable (SSHChannelDataKind, Data) -> Void,
+        onExit: @escaping @Sendable (Int32) -> Void
+    ) async throws -> UInt32 {
+        try await adapter.shell(onData: onData, onExit: onExit)
+    }
+
+    /// Send raw bytes on an already-open channel (e.g. a terminal tab).
+    public func send(_ channel: UInt32, _ data: Data) async throws {
+        try await adapter.send(channel, data)
+    }
+
+    /// Send a window-change (PTY resize) request on an open channel.
+    public func resize(_ channel: UInt32, cols: UInt16, rows: UInt16) async throws {
+        try await adapter.resize(channel, cols: cols, rows: rows)
+    }
+
+    /// Close a single channel (e.g. a terminal tab) without tearing down the
+    /// whole SSH session.
+    public func closeChannel(_ channel: UInt32) async {
+        await adapter.closeChannel(channel)
+    }
+
     /// Close the SFTP channel, the SSH session, and the relay transport.
     public func close() async {
         await adapter.close()

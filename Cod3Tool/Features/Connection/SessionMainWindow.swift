@@ -16,6 +16,9 @@ struct OpenFileTab: Identifiable, Equatable {
     let path: String
     let name: String
     let mode: Mode
+    /// True while the tab has unsaved changes (shown as a dot on the chip).
+    /// Set by the editor / save flow (todo: 儲存流程); the tab bar only reads it.
+    var isDirty: Bool = false
 
     init(path: String, name: String, mode: Mode) {
         self.init(id: "\(Self.prefix(for: mode)):\(path)", path: path, name: name, mode: mode)
@@ -42,10 +45,24 @@ struct OpenFileTab: Identifiable, Equatable {
 final class SessionMainWindowModel: ObservableObject {
     @Published private(set) var tabs: [OpenFileTab] = []
     @Published var activeID: String?
+    /// SSH connection backing Terminal tabs (set by SessionScreen before use).
+    var sshService: SSHSessionService?
+    /// One shell session per Terminal tab, keyed by tab id.
+    private var terminalSessions: [String: RelayShellSession] = [:]
+    /// Lookup for the tab content view (TerminalView needs the session).
+    func terminalSession(for tabID: String) -> RelayShellSession? {
+        terminalSessions[tabID]
+    }
     /// True while the in-window file picker (todo: 視窗內檔案總管) is showing
     /// in place of the tab content. Opening it does not change `activeID`,
     /// so exiting returns to the original tab.
     @Published var pickerOpen = false
+    /// Save hook for closing dirty tabs (todo: 關閉分頁未儲存確認). When set,
+    /// the close confirmation's 儲存 button calls it; the tab closes only if
+    /// the save succeeds. When nil the 儲存 button is disabled.
+    var saveHandler: ((OpenFileTab) async throws -> Void)?
+    /// Called when a tab is closed so the EditorStore can drop its state.
+    var onCloseTab: ((String) -> Void)?
 
     var activeTab: OpenFileTab? {
         guard let id = activeID else { return nil }
@@ -70,6 +87,12 @@ final class SessionMainWindowModel: ObservableObject {
         let tab = OpenFileTab(id: "t:\(UUID().uuidString)", path: "", name: "Terminal", mode: .terminal)
         tabs.append(tab)
         activeID = tab.id
+        // One shell channel per Terminal tab (todo: Terminal 一個分頁就是一個 session).
+        if let sshService {
+            let session = RelayShellSession(service: sshService)
+            terminalSessions[tab.id] = session
+            Task { try? await session.start() }
+        }
     }
 
     func openGit() {
@@ -79,21 +102,91 @@ final class SessionMainWindowModel: ObservableObject {
     }
 
     func close(_ id: String) {
+        if let session = terminalSessions.removeValue(forKey: id) {
+            Task { await session.disconnect() }
+        }
         tabs.removeAll { $0.id == id }
+        onCloseTab?(id)
         if activeID == id {
             activeID = tabs.last?.id
         }
+    }
+
+    // MARK: - Tab bar drag support (todo: 分頁列 UI)
+
+    init() {
+        TabDragCoordinator.shared.register(self)
+    }
+
+    // No deinit needed: TabDragCoordinator holds weak references, so a
+    // deallocated window model simply becomes nil in the registry and is
+    // filtered out lazily. (A @MainActor class's deinit is nonisolated, so
+    // calling back into the actor-isolated singleton from it is unsafe.)
+
+    func hasTab(_ id: String) -> Bool {
+        tabs.contains { $0.id == id }
+    }
+
+    /// Mark the tab with `id` dirty / clean (dirty dot on the chip).
+    func setDirty(_ id: String, isDirty: Bool) {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        tabs[idx].isDirty = isDirty
+    }
+
+    /// Remove the tab with `id` and return it (used when moving a tab to
+    /// another window's tab bar in landscape).
+    func take(tabID: String) -> OpenFileTab? {
+        guard let idx = tabs.firstIndex(where: { $0.id == tabID }) else { return nil }
+        let tab = tabs.remove(at: idx)
+        if activeID == tabID {
+            activeID = tabs.indices.contains(min(idx, tabs.count - 1))
+                ? tabs[min(idx, tabs.count - 1)].id
+                : tabs.last?.id
+        }
+        return tab
+    }
+
+    /// Reorder: move the tab `tabID` to just before the tab `targetID`
+    /// (nil = move to the end). Same-window drag only.
+    func move(tabID: String, before targetID: String?) {
+        guard let from = tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        let tab = tabs.remove(at: from)
+        let to: Int
+        if let targetID, let targetIdx = tabs.firstIndex(where: { $0.id == targetID }) {
+            to = targetIdx
+        } else {
+            to = tabs.count
+        }
+        tabs.insert(tab, at: to)
+    }
+
+    /// Insert a tab taken from another window (cross-window move in
+    /// landscape). Skips duplicates: if this window already has a tab with
+    /// the same id, the incoming copy is dropped.
+    func insert(_ tab: OpenFileTab, before targetID: String?) {
+        guard !hasTab(tab.id) else { return }
+        let to: Int
+        if let targetID, let targetIdx = tabs.firstIndex(where: { $0.id == targetID }) {
+            to = targetIdx
+        } else {
+            to = tabs.count
+        }
+        tabs.insert(tab, at: to)
+        activeID = tab.id
     }
 }
 
 struct SessionMainWindow: View {
     @ObservedObject var model: SessionMainWindowModel
+    @ObservedObject var editorStore: EditorStore
     let filePicker: WindowFilePickerModel
     let folderName: String
     var onOpenDrawer: () -> Void
     var onPickFile: (RemoteFile) -> Void
     var onOpenSearch: () -> Void
     var onDisconnect: () -> Void
+    /// Tab whose close was requested while dirty (todo: 關閉分頁未儲存確認).
+    @State private var pendingCloseTab: OpenFileTab?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -121,6 +214,39 @@ struct SessionMainWindow: View {
             } else {
                 welcome
             }
+        }
+        // 關閉分頁：有未儲存先彈確認（儲存 / 不儲存 / 取消）。
+        .confirmationDialog(
+            "有未儲存的變更，要儲存嗎？",
+            isPresented: Binding(
+                get: { pendingCloseTab != nil },
+                set: { if !$0 { pendingCloseTab = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingCloseTab
+        ) { tab in
+            Button("儲存") {
+                pendingCloseTab = nil
+                guard let handler = model.saveHandler else { return }
+                Task { @MainActor in
+                    do {
+                        try await handler(tab)
+                        model.close(tab.id)
+                    } catch {
+                        // 儲存失敗：分頁保持開啟，髒旗標不變。
+                    }
+                }
+            }
+            .disabled(model.saveHandler == nil)
+            Button("不儲存", role: .destructive) {
+                model.close(tab.id)
+                pendingCloseTab = nil
+            }
+            Button("取消", role: .cancel) {
+                pendingCloseTab = nil
+            }
+        } message: { _ in
+            Text(pendingCloseTab?.name ?? "")
         }
     }
 
@@ -164,6 +290,20 @@ struct SessionMainWindow: View {
                 ForEach(model.tabs) { tab in
                     tabChip(tab)
                 }
+                // Trailing drop zone: dropping here appends the tab at the
+                // end (same window reorder, or cross-window move in
+                // landscape).
+                Color.clear
+                    .frame(width: 24, height: 1)
+                    .dropDestination(for: String.self) { items, _ in
+                        guard let tabID = items.first else { return false }
+                        TabDragCoordinator.shared.handleDrop(
+                            tabID: tabID,
+                            targetModel: model,
+                            targetID: nil
+                        )
+                        return true
+                    }
             }
         }
     }
@@ -175,13 +315,26 @@ struct SessionMainWindow: View {
             Text(tab.name)
                 .font(.footnote)
                 .lineLimit(1)
+            if tab.isDirty {
+                // 髒檔圓點：未儲存變更提示（todo: 分頁列 UI）。
+                Circle()
+                    .fill(Color.orange)
+                    .frame(width: 6, height: 6)
+                    .accessibilityLabel("未儲存")
+            }
             Button {
-                model.close(tab.id)
+                // 有未儲存先彈確認（儲存 / 不儲存 / 取消）；乾淨分頁直接關。
+                if tab.isDirty {
+                    pendingCloseTab = tab
+                } else {
+                    model.close(tab.id)
+                }
             } label: {
                 Image(systemName: "xmark")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -189,7 +342,35 @@ struct SessionMainWindow: View {
             model.activeID == tab.id ? Color.accentColor.opacity(0.18) : Color.clear,
             in: Capsule()
         )
+        .contentShape(Capsule())
         .onTapGesture { model.activeID = tab.id }
+        // 分頁可拖動調整順序；橫式拖到另一個視窗的分頁列上移過去
+        // （todo: 分頁列 UI）。Drop on this chip = insert before it.
+        .draggable(tab.id) {
+            tabChipPreview(tab)
+        }
+        .dropDestination(for: String.self) { items, _ in
+            guard let tabID = items.first, tabID != tab.id else { return false }
+            TabDragCoordinator.shared.handleDrop(
+                tabID: tabID,
+                targetModel: model,
+                targetID: tab.id
+            )
+            return true
+        }
+    }
+
+    /// Compact drag preview shown while dragging a tab chip.
+    private func tabChipPreview(_ tab: OpenFileTab) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: tabIcon(tab.mode))
+            Text(tab.name)
+                .lineLimit(1)
+        }
+        .font(.footnote)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.thinMaterial, in: Capsule())
     }
 
     private func tabIcon(_ mode: OpenFileTab.Mode) -> String {
@@ -205,7 +386,11 @@ struct SessionMainWindow: View {
         Group {
             switch tab.mode {
             case .terminal:
-                placeholder(icon: "terminal", title: "Terminal", note: "Terminal 分頁（待實作）")
+                if let session = model.terminalSession(for: tab.id) {
+                    TerminalView(session: session)
+                } else {
+                    placeholder(icon: "terminal", title: "Terminal", note: "Terminal 分頁（待實作）")
+                }
             case .git:
                 placeholder(icon: "arrow.triangle.branch", title: "Git", note: "Git 分頁（待實作）")
             default:
@@ -215,23 +400,27 @@ struct SessionMainWindow: View {
     }
 
     private func fileContent(_ tab: OpenFileTab) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: tabIcon(tab.mode))
-                .font(.largeTitle)
-                .foregroundStyle(.secondary)
-            Text(tab.mode == .editor ? "編輯器" : "預覽")
-                .font(.headline)
-            Text(tab.name)
-                .font(.subheadline)
-            Text(tab.path)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .truncationMode(.middle)
-            Spacer()
+        if tab.mode == .editor {
+            EditorTabContent(store: editorStore, tab: tab, model: model)
+        } else {
+            VStack(spacing: 10) {
+                Image(systemName: tabIcon(tab.mode))
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                Text(tab.mode == .editor ? "編輯器" : "預覽")
+                    .font(.headline)
+                Text(tab.name)
+                    .font(.subheadline)
+                Text(tab.path)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
     }
 
     private func placeholder(icon: String, title: String, note: String) -> some View {

@@ -1,4 +1,4 @@
-import SwiftUI
+﻿import SwiftUI
 import UIKit
 import SwiftTerm
 import Cod3ToolSSH
@@ -8,8 +8,8 @@ import Combine
 /// straight to the PTY (no binding round-trip), and backspace sends DEL (0x7F)
 /// directly — the old binding path never delivered deletes in terminal mode.
 final class TerminalTextEditor: KeyboardTextEditing {
-    private let session: TerminalSession
-    init(session: TerminalSession) {
+    private let session: TerminalSessionProviding
+    init(session: TerminalSessionProviding) {
         self.session = session
     }
 
@@ -43,9 +43,9 @@ final class TerminalTextEditor: KeyboardTextEditing {
 
 /// A SwiftUI wrapper around SwiftTerm's TerminalView, bridged to a TerminalSession.
 public struct TerminalView: UIViewRepresentable {
-    let session: TerminalSession
+    let session: TerminalSessionProviding
 
-    public init(session: TerminalSession) {
+    public init(session: TerminalSessionProviding) {
         self.session = session
     }
 
@@ -54,12 +54,12 @@ public struct TerminalView: UIViewRepresentable {
     /// Holds the session reference so `dismantleUIView` can disconnect it.
     /// Also forwards custom-keyboard input (via `inputView`) to the PTY.
     final class Coordinator: NSObject {
-        let session: TerminalSession
+        let session: TerminalSessionProviding
         weak var terminalView: SwiftTerm.TerminalView?
         private var lastInput = ""
         private var insetCancellable: AnyCancellable?
 
-        init(session: TerminalSession) {
+        init(session: TerminalSessionProviding) {
             self.session = session
             super.init()
             // Keyboard-aware scrolling: `KeyboardInsetMonitor` publishes the
@@ -196,7 +196,7 @@ public struct TerminalView: UIViewRepresentable {
     static func handleToolbarAction(
         _ action: KeyboardToolbar.ToolbarAction,
         terminalView: SwiftTerm.TerminalView,
-        session: TerminalSession
+        session: TerminalSessionProviding
     ) {
         var payload: Data?
         switch action {

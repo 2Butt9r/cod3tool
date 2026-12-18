@@ -42,8 +42,8 @@ struct SessionScreen: View {
                     FolderPickerScreen(vm: picker, hostName: host.name)
                 }
             case .ready(let root):
-                if let tree = vm.fileTree, let main = vm.mainWindow, let picker = vm.filePicker {
-                    sessionReadyView(root: root, tree: tree, main: main, picker: picker)
+                if let tree = vm.fileTree, let main = vm.mainWindow, let picker = vm.filePicker, let store = vm.editorStore {
+                    sessionReadyView(root: root, tree: tree, main: main, picker: picker, store: store)
                 } else {
                     ProgressView()
                 }
@@ -69,6 +69,16 @@ struct SessionScreen: View {
             Button("以預覽打開") { vm.openAsk(mode: .preview) }
             Button("取消", role: .cancel) {}
         }
+        .alert(
+            "檔案超過大小上限",
+            isPresented: $vm.showOverLimitAlert
+        ) {
+            Button("以唯讀預覽打開") { vm.openOverLimit(mode: .preview) }
+            Button("分段編輯模式打開") { vm.openOverLimit(mode: .editor) }
+            Button("取消", role: .cancel) { vm.pendingOverLimitFile = nil }
+        } message: {
+            Text("「\(vm.pendingOverLimitFile?.name ?? "")」超過你設定的檔案大小上限（預設 1 MB = 1024 KB）。超過此值可能造成卡頓，甚至閃退。唯讀預覽較安全；真的要修改時請選分段編輯模式（一段預設 256 KB）。")
+        }
         .sheet(isPresented: $vm.showSettings) {
             SettingsScreen()
         }
@@ -85,12 +95,13 @@ struct SessionScreen: View {
 
     // MARK: - Connected session
 
-    private func sessionReadyView(root: String, tree: FileTreeViewModel, main: SessionMainWindowModel, picker: WindowFilePickerModel) -> some View {
+    private func sessionReadyView(root: String, tree: FileTreeViewModel, main: SessionMainWindowModel, picker: WindowFilePickerModel, store: EditorStore) -> some View {
         GeometryReader { geo in
             let drawerWidth = min(320, geo.size.width * 0.85)
             ZStack(alignment: .leading) {
                 SessionMainWindow(
                     model: main,
+                    editorStore: store,
                     filePicker: picker,
                     folderName: Self.displayName(for: root),
                     onOpenDrawer: { vm.openDrawer() },
@@ -196,12 +207,17 @@ final class SessionViewModel: ObservableObject {
     @Published private(set) var fileTree: FileTreeViewModel?
     @Published private(set) var mainWindow: SessionMainWindowModel?
     @Published private(set) var filePicker: WindowFilePickerModel?
+    /// 編輯器分頁 store：開檔載入、儲存、衝突偵測都走它（SaveCoordinator 由 enterWorkspace 接上）。
+    @Published private(set) var editorStore: EditorStore?
     @Published var drawerOpen = false
     @Published var showAsk = false
     @Published var showSettings = false
     @Published var showSearch = false
     @Published private(set) var search: SearchViewModel?
     @Published private(set) var pendingAskFile: RemoteFile?
+    /// 檔案大小上限警告：超過上限的檔案先警告，使用者可選唯讀預覽或分段編輯。
+    @Published var pendingOverLimitFile: RemoteFile?
+    @Published var showOverLimitAlert = false
 
     private let hostId: String
     private let hostName: String
@@ -268,10 +284,18 @@ final class SessionViewModel: ObservableObject {
         guard let service, let sftp = service.sftp else { return }
         let tree = FileTreeViewModel(engine: sftp, root: root)
         let main = SessionMainWindowModel()
+        let store = EditorStore(sftp: sftp)
+        main.saveHandler = { [weak main] tab in
+            try await store.save(tabID: tab.id)
+            main?.setDirty(tab.id, isDirty: false)
+        }
+        main.onCloseTab = { store.discard(tabID: $0) }
+        main.sshService = service
         let picker = WindowFilePickerModel(engine: sftp, root: root)
         let search = SearchViewModel(service: service)
         self.fileTree = tree
         self.mainWindow = main
+        self.editorStore = store
         self.filePicker = picker
         self.search = search
         self.phase = .ready(root)
@@ -293,6 +317,13 @@ final class SessionViewModel: ObservableObject {
     /// directly, .md/.html -> ask, everything else -> editor. Closes the
     /// drawer after opening.
     func openFile(_ file: RemoteFile) {
+        // 檔案大小上限（todo）：超過設定上限先警告，預設唯讀預覽；
+        // 使用者可選分段編輯模式。
+        if Self.exceedsSizeLimit(file) {
+            pendingOverLimitFile = file
+            showOverLimitAlert = true
+            return
+        }
         switch FileOpenKind.classify(extension: file.fileExtension) {
         case .editor:
             mainWindow?.open(path: file.path, name: file.name, mode: .editor)
@@ -306,12 +337,29 @@ final class SessionViewModel: ObservableObject {
         }
     }
 
+    /// True when `file`'s reported size exceeds the user's configured limit
+    /// (default 1 MB = 1024 KB). Unknown size (nil) never exceeds.
+    static func exceedsSizeLimit(_ file: RemoteFile) -> Bool {
+        guard let size = file.size else { return false }
+        return Int64(size) > EditorSettingsStore.load().fileSizeLimitBytes
+    }
+
     /// Continue an "ask" open with the mode the user chose.
     func openAsk(mode: OpenFileTab.Mode) {
         guard let file = pendingAskFile else { return }
         mainWindow?.open(path: file.path, name: file.name, mode: mode)
         pendingAskFile = nil
         showAsk = false
+        closeDrawer()
+    }
+
+    /// Continue an over-limit open (檔案大小上限 todo): the user picked
+    /// read-only preview or chunked editing after the warning alert.
+    func openOverLimit(mode: OpenFileTab.Mode) {
+        guard let file = pendingOverLimitFile else { return }
+        mainWindow?.open(path: file.path, name: file.name, mode: mode)
+        pendingOverLimitFile = nil
+        showOverLimitAlert = false
         closeDrawer()
     }
 

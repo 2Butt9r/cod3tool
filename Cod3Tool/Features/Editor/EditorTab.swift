@@ -183,4 +183,43 @@ public final class ChunkedEditorTab: ObservableObject, Identifiable {
         guard let remote = remoteMTime else { return true }
         return remote > known
     }
+
+    /// Clear modified state after a successful chunked save: every chunk is
+    /// back in sync with the remote file (unmodified, content dropped so it
+    /// can be re-fetched on demand).
+    public func markChunksSaved() {
+        for i in chunks.indices {
+            chunks[i].isLoaded = false
+            chunks[i].loadedContent = nil
+            chunks[i].isModified = false
+            chunks[i].modifiedLength = nil
+        }
+    }
+}
+
+// MARK: - Open policy (檔案大小上限)
+
+/// Decides how a file is opened based on the user's size limit (default
+/// 1 MB = 1024 KB):
+/// - under the limit: normal editing (`EditorTab`);
+/// - over the limit: warn first, default to read-only preview; the user may
+///   explicitly opt into chunked editing (`ChunkedEditorTab`, 256 KB chunks).
+public enum EditorOpenPolicy: Equatable, Sendable {
+    case normal
+    case overLimitReadOnlyPreview
+    case overLimitChunkedEditing
+}
+
+public enum FileOpenPolicy {
+    /// True when the file exceeds the configured size limit.
+    public static func exceedsLimit(sizeBytes: Int64, limitBytes: Int64) -> Bool {
+        sizeBytes > limitBytes
+    }
+
+    /// The default open mode for a file of `sizeBytes` under `limitBytes`.
+    public static func defaultOpen(sizeBytes: Int64, limitBytes: Int64) -> EditorOpenPolicy {
+        exceedsLimit(sizeBytes: sizeBytes, limitBytes: limitBytes)
+            ? .overLimitReadOnlyPreview
+            : .normal
+    }
 }
