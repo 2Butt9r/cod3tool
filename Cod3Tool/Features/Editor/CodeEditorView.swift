@@ -319,7 +319,7 @@ extension CodeEditorView {
 
 /// Holds the line-number gutter next to the editor text view and keeps the
 /// gutter scrolled in sync with the text view.
-final class EditorContainerView: UIView {
+public final class EditorContainerView: UIView {
     let gutter = LineNumberGutterView()
     private weak var textView: UITextView?
 

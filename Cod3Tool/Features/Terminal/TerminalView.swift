@@ -53,7 +53,7 @@ public struct TerminalView: UIViewRepresentable {
 
     /// Holds the session reference so `dismantleUIView` can disconnect it.
     /// Also forwards custom-keyboard input (via `inputView`) to the PTY.
-    final class Coordinator: NSObject {
+    public final class Coordinator: NSObject {
         let session: TerminalSessionProviding
         weak var terminalView: SwiftTerm.TerminalView?
         private var lastInput = ""

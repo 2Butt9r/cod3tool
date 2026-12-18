@@ -118,7 +118,7 @@ public final class KeyboardInputView: UIInputView {
     /// keyboard-driven inset (UITextView's automatic content inset,
     /// SwiftUI's keyboard safe area) equals the keyboard height *including
     /// the toolbar*, and goes back to zero when the keyboard hides.
-    public override var inputViewHeight: CGFloat {
+    public var inputViewHeight: CGFloat {
         let screen = (window ?? attachedView?.window)?.screen ?? UIScreen.main
         return Self.totalHeight(forWidth: screen.bounds.width, height: screen.bounds.height)
     }

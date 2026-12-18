@@ -3,7 +3,7 @@ import Foundation
 /// 鍵盤輸入直達編輯器的介面。
 /// 按鍵事件直接走 UITextView 的 insertText / deleteBackward（UIKeyInput），
 /// 不經 binding round-trip，避免每個按鍵觸發全檔重算。
-protocol KeyboardTextEditing: AnyObject {
+public protocol KeyboardTextEditing: AnyObject {
     /// 目前文字（用於游標 clamp 與 planner 計算）
     var text: String { get }
     /// 目前游標位置（字元索引）

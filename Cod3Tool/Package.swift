@@ -79,7 +79,10 @@ let package = Package(
         ),
         .testTarget(
             name: "Cod3ToolSSHTests",
-            dependencies: ["Cod3ToolSSH"]
+            dependencies: [
+                "Cod3ToolSSH",
+                .product(name: "Crypto", package: "swift-crypto")
+            ]
         )
     ]
 )

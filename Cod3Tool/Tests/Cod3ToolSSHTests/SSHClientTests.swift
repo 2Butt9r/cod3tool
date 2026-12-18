@@ -10,7 +10,7 @@
 //  safe to commit.
 
 import XCTest
-import Curve25519
+import Crypto
 @testable import Cod3ToolSSH
 
 private let expectedSecretHex = String(repeating: "01", count: 32)

@@ -8,7 +8,7 @@
 import SwiftUI
 import VisionKit
 
-struct QRCodeScanner: UIViewRepresentable {
+struct QRCodeScanner: UIViewControllerRepresentable {
     /// Called on the main thread with the first decoded QR string.
     var onScan: (String) -> Void
 
@@ -16,18 +16,20 @@ struct QRCodeScanner: UIViewRepresentable {
         Coordinator(onScan: onScan)
     }
 
-    func makeUIView(context: Context) -> DataScannerViewController {
-        let controller = DataScannerViewController()
+    func makeUIViewController(context: Context) -> DataScannerViewController {
+        let controller = DataScannerViewController(
+            recognizedDataTypes: [.barcode(symbologies: [.qr])],
+            recognizesMultipleItems: false,
+            isHighlightingEnabled: true)
         controller.delegate = context.coordinator
-        controller.dataScannerSession = DataScannerSession()
-        controller.scanFor = .code
-        controller.supportedSchemas = [QRCodeRecognition()]
-        controller.showsFrame = true
-        controller.startScanning()
+        // iOS 17: startScanning() is async throws; kick it off on the main actor.
+        Task { @MainActor in
+            try? await controller.startScanning()
+        }
         return controller
     }
 
-    func updateUIView(_ uiView: DataScannerViewController, context: Context) {}
+    func updateUIViewController(_ uiViewController: DataScannerViewController, context: Context) {}
 
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
         private let onScan: (String) -> Void
@@ -37,19 +39,23 @@ struct QRCodeScanner: UIViewRepresentable {
             self.onScan = onScan
         }
 
-        func dataScannerViewController(
-            _ controller: DataScannerViewController,
-            didScanData data: [DataScannerResult]
+        func dataScanner(
+            _ dataScanner: DataScannerViewController,
+            didAdd addedItems: [DataScanner.Item],
+            allItems: [DataScanner.Item]
         ) {
-            guard !handled,
-                  let item = data.first?.item,
-                  let payload = item.string,
-                  !payload.isEmpty
-            else { return }
-            handled = true
-            controller.stopScanning()
-            DispatchQueue.main.async { [onScan] in
-                onScan(payload)
+            guard !handled else { return }
+            for item in addedItems {
+                if case .barcode(let barcode) = item,
+                   let payload = barcode.payloadStringValue,
+                   !payload.isEmpty {
+                    handled = true
+                    dataScanner.stopScanning()
+                    DispatchQueue.main.async { [onScan] in
+                        onScan(payload)
+                    }
+                    return
+                }
             }
         }
     }
