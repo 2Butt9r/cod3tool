@@ -255,7 +255,7 @@ final class SessionManager {
     /// Extract the WebSocket close code from a receive failure, if present.
     static func closeCode(of error: Error) -> Int? {
         guard let urlError = error as? URLError else { return nil }
-        return urlError.userInfo[NSURLErrorWebSocketCloseCode] as? Int
+        return urlError.userInfo["NSURLErrorWebSocketCloseCode"] as? Int
     }
 
     /// User-facing Chinese message for a relay failure.

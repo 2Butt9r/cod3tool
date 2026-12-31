@@ -1,4 +1,4 @@
-﻿import SwiftUI
+import SwiftUI
 import UIKit
 import SwiftTerm
 import Cod3ToolSSH
@@ -53,7 +53,7 @@ public struct TerminalView: UIViewRepresentable {
 
     /// Holds the session reference so `dismantleUIView` can disconnect it.
     /// Also forwards custom-keyboard input (via `inputView`) to the PTY.
-    public final class Coordinator: NSObject {
+    public final class Coordinator: NSObject, TerminalViewDelegate {
         let session: TerminalSessionProviding
         weak var terminalView: SwiftTerm.TerminalView?
         private var lastInput = ""
@@ -72,9 +72,40 @@ public struct TerminalView: UIViewRepresentable {
                 .removeDuplicates()
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] inset in
-                    guard inset > 0 else { return }
-                    self?.terminalView?.scrollToEnd()
+                    guard inset > 0, let tv = self?.terminalView else { return }
+                    let bottom = tv.contentSize.height - tv.bounds.height
+                    if bottom > 0 {
+                        tv.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+                    }
                 }
+        }
+
+        // MARK: TerminalViewDelegate
+
+        public func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) {
+            let bytes = Data(data)
+            Task { try? await session.write(bytes) }
+        }
+
+        public func sizeChanged(source: SwiftTerm.TerminalView, newCols: Int, newRows: Int) {
+            Task {
+                try? await session.resize(cols: UInt16(max(1, newCols)), rows: UInt16(max(1, newRows)))
+            }
+        }
+
+        public func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) {}
+        public func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {}
+        public func scrolled(source: SwiftTerm.TerminalView, position: Double) {}
+        public func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {}
+
+        public func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
+            if let url = URL(string: link) {
+                UIApplication.shared.open(url)
+            }
+        }
+
+        public func clipboardCopy(source: SwiftTerm.TerminalView, content: Data) {
+            UIPasteboard.general.string = String(decoding: content, as: UTF8.self)
         }
 
         /// Called by the custom keyboard's text binding. The getter always
@@ -119,34 +150,22 @@ public struct TerminalView: UIViewRepresentable {
     public func makeUIView(context: Context) -> SwiftTerm.TerminalView {
         let terminalView = SwiftTerm.TerminalView()
 
+        terminalView.terminalDelegate = context.coordinator
+
         // Dark background
-        terminalView.backgroundColor = .black
+        terminalView.nativeBackgroundColor = .black
+        terminalView.nativeForegroundColor = .white
 
         // Monospaced font sized by the user's Terminal font scale setting
         // (100% = Menlo 14pt base; see TerminalFontSettings).
         let font = Self.makeTerminalFont(size: TerminalFontSettings.fontSize(
             forPercent: TerminalFontSettings.loadPercent()))
         terminalView.font = font
-        terminalView.textColor = .white
-
-        // User typed text → write to session
-        terminalView.onTerminalOutput = { text in
-            Task {
-                self.session.write(Data(text.utf8))
-            }
-        }
-
-        // Terminal resized → resize PTY
-        terminalView.onTerminalResize = { rows, cols in
-            Task {
-                self.session.resize(cols: UInt16(cols), rows: UInt16(rows))
-            }
-        }
 
         // Shell output → feed into terminal view on main thread
         session.onOutput = { data in
             DispatchQueue.main.async {
-                terminalView.feed(data)
+                terminalView.feed(byteArray: ArraySlice([UInt8](data)))
             }
         }
 
@@ -154,7 +173,7 @@ public struct TerminalView: UIViewRepresentable {
         session.onExit = { code in
             DispatchQueue.main.async {
                 let message = "Process exited with code \(code)\n"
-                terminalView.feed(Data(message.utf8))
+                terminalView.feed(byteArray: ArraySlice([UInt8](message.utf8)))
             }
         }
 
@@ -193,7 +212,7 @@ public struct TerminalView: UIViewRepresentable {
         // when the view is re-rendered after returning from settings).
         let targetSize = CGFloat(TerminalFontSettings.fontSize(
             forPercent: TerminalFontSettings.loadPercent()))
-        if abs((uiView.font?.pointSize ?? 0) - targetSize) > 0.5 {
+        if abs(uiView.font.pointSize - targetSize) > 0.5 {
             uiView.font = Self.makeTerminalFont(size: targetSize)
         }
     }
@@ -215,7 +234,7 @@ public struct TerminalView: UIViewRepresentable {
         var payload: Data?
         switch action {
         case .copy:
-            UIPasteboard.general.string = terminalView.selectedText ?? ""
+            terminalView.copy(nil)
         case .paste:
             payload = UIPasteboard.general.string?.data(using: .utf8)
         case .esc:
@@ -244,7 +263,7 @@ public struct TerminalView: UIViewRepresentable {
 
     public static func dismantleUIView(_ uiView: SwiftTerm.TerminalView, coordinator: Coordinator) {
         Task {
-            coordinator.session.disconnect()
+            await coordinator.session.disconnect()
         }
     }
 }

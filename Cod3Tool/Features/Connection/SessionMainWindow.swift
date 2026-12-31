@@ -400,6 +400,7 @@ struct SessionMainWindow: View {
     }
 
     private func fileContent(_ tab: OpenFileTab) -> some View {
+        Group {
         if tab.mode == .editor {
             EditorTabContent(store: editorStore, tab: tab, model: model)
         } else {
@@ -420,6 +421,7 @@ struct SessionMainWindow: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding()
+        }
         }
     }
 

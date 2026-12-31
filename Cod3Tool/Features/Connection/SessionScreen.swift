@@ -250,7 +250,7 @@ final class SessionViewModel: ObservableObject {
                             // phase drops the session; the user goes back
                             // to the host list. 人話錯誤 + 建議 + 重試。
                             if case .ready = self.phase {
-                                self.phase = .failed(ConnectionErrors.relayDropped(error, computerName: hostName))
+                                self.phase = .failed(ConnectionErrors.relayDropped(error, computerName: self.hostName))
                             }
                         }
                     }

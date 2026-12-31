@@ -21,7 +21,7 @@ struct SettingsScreen: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Section("視窗") {
+                Section {
                     HStack {
                         Text("Terminal 字體大小")
                         Spacer()
@@ -46,6 +46,8 @@ struct SettingsScreen: View {
                     Text("編輯器字體大小稍後加入")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                } header: {
+                    Text("視窗")
                 } footer: {
                     Text("100% = 基礎字級（Menlo 14pt），範圍 \(TerminalFontSettings.minPercent)%–\(TerminalFontSettings.maxPercent)%。")
                         .font(.footnote)
