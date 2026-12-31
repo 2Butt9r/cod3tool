@@ -12,6 +12,18 @@ import Cod3ToolCore
 
 // MARK: - UITextView adapter
 
+extension UITextView {
+    /// Replace the text in an NSRange (UITextInput.replace takes a
+    /// UITextRange, so convert via document positions).
+    func replaceText(in range: NSRange, with replacement: String) {
+        guard let start = position(from: beginningOfDocument, offset: range.location),
+              let end = position(from: beginningOfDocument, offset: range.location + range.length),
+              let textRange = textRange(from: start, to: end)
+        else { return }
+        replace(textRange, withText: replacement)
+    }
+}
+
 // The `UITextView: KeyboardTextEditing` conformance (text / cursorLocation /
 // moveCursor) already exists in KeyboardTestScreen.swift — no duplicate here.
 
@@ -54,7 +66,7 @@ public struct CodeEditorView: UIViewRepresentable {
         tv.smartQuotesType = .no
         tv.smartDashesType = .no
         tv.smartInsertDeleteType = .no
-        tv.spellingCorrectionEnabled = false
+        tv.spellCheckingType = .no
         tv.font = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
         tv.textColor = .label
         tv.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
@@ -133,7 +145,8 @@ public struct CodeEditorView: UIViewRepresentable {
             while spaces < 4, lineStart + spaces < text.length,
                   text.character(at: lineStart + spaces) == 32 { spaces += 1 }
             if spaces > 0 {
-                tv.deleteTextInRange(NSRange(location: lineStart, length: spaces))
+                tv.selectedRange = NSRange(location: lineStart, length: spaces)
+                tv.deleteBackward()
             }
             return
         }
@@ -160,7 +173,7 @@ public struct CodeEditorView: UIViewRepresentable {
         while lineEnd < text.length && text.character(at: lineEnd) != 10 { lineEnd += 1 }
         let block = text.substring(with: NSRange(location: lineStart, length: lineEnd - lineStart))
         let transformed = block.components(separatedBy: "\n").map(transform).joined(separator: "\n")
-        tv.replace(range, withText: transformed)
+        tv.replaceText(in: range, with: transformed)
     }
 }
 
@@ -309,7 +322,7 @@ extension CodeEditorView {
                 if last == 0x7B || last == 0x28 || last == 0x5B { extra = 4 }
             }
             let inserted = String(repeating: " ", count: indent + extra)
-            textView.replace(range, withText: "\n" + inserted)
+            textView.replaceText(in: range, with: "\n" + inserted)
             return false
         }
     }

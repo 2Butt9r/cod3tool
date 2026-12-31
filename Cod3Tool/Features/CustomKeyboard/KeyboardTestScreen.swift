@@ -11,7 +11,14 @@ extension UITextView: KeyboardTextEditing {
     /// `UITextInput.text` is `String?`, which cannot witness the protocol's
     /// non-optional `String` requirement — provide it via `attributedText`
     /// (same value, no shadowing recursion).
-    public var text: String { attributedText.string }
+    public var text: String {
+        get { attributedText.string }
+        set {
+            // Preserve current typing attributes (font/color) so assigning
+            // plain text does not reset the editor appearance.
+            attributedText = NSAttributedString(string: newValue, attributes: typingAttributes)
+        }
+    }
 
     public var cursorLocation: Int { selectedRange.location }
 
@@ -90,14 +97,14 @@ struct TextInputView: UIViewRepresentable {
         switch action {
         case .copy:
             UIPasteboard.general.string = tv.selectedRange.length > 0
-                ? tv.text(in: tv.selectedRange)
+                ? (tv.text as NSString).substring(with: tv.selectedRange)
                 : tv.text
         case .cut:
             UIPasteboard.general.string = tv.selectedRange.length > 0
-                ? tv.text(in: tv.selectedRange)
+                ? (tv.text as NSString).substring(with: tv.selectedRange)
                 : tv.text
             if tv.selectedRange.length > 0 {
-                tv.deleteTextInRange(tv.selectedRange)
+                tv.deleteBackward()
             }
         case .paste:
             if let pasted = UIPasteboard.general.string {

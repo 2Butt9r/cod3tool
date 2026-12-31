@@ -286,17 +286,21 @@ public final class SSHClient: @unchecked Sendable {
     /// Parse an ed25519 private key from PEM. NIOSSH has no PEM parser of
     /// its own, so we support the two common unencrypted encodings directly.
     static func parseEd25519Key(pem: String) throws -> NIOSSHPrivateKey {
+        NIOSSHPrivateKey(ed25519Key: try parseEd25519RawKey(pem: pem))
+    }
+
+    /// Parse the raw Curve25519 key (NIOSSHPrivateKey is opaque, so tests
+    /// verify the parsed material through this entry point).
+    static func parseEd25519RawKey(pem: String) throws -> Curve25519.Signing.PrivateKey {
         let base64 = try extractPEMBase64(pem: pem)
         guard let der = Data(base64Encoded: base64) else {
             throw SSHClientError.keyParseFailed(reason: "invalid base64 in PEM body")
         }
-        let key: Curve25519.Signing.PrivateKey
         if pem.contains("OPENSSH PRIVATE KEY") {
-            key = try parseOpenSSHPrivateKey(der)
+            return try parseOpenSSHPrivateKey(der)
         } else {
-            key = try parsePKCS8Ed25519(der)
+            return try parsePKCS8Ed25519(der)
         }
-        return NIOSSHPrivateKey(ed25519Key: key)
     }
 
     private static func extractPEMBase64(pem: String) throws -> String {

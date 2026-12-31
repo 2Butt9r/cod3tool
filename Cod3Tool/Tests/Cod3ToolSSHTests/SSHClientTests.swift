@@ -11,6 +11,7 @@
 
 import XCTest
 import Crypto
+import Cod3ToolCore
 @testable import Cod3ToolSSH
 
 private let expectedSecretHex = String(repeating: "01", count: 32)
@@ -41,24 +42,24 @@ final class SSHClientTests: XCTestCase {
     // MARK: - ed25519 PEM parsing
 
     func testParseOpenSSHFormatYieldsExpected32ByteKey() throws {
-        let key = try SSHClient.parseEd25519Key(pem: opensshKeyPEM)
-        let raw = try XCTUnwrap(key.curve25519Key?.rawRepresentation)
+        let key = try SSHClient.parseEd25519RawKey(pem: opensshKeyPEM)
+        let raw = key.rawRepresentation
         XCTAssertEqual(raw.count, 32)
         XCTAssertEqual(raw.map { String(format: "%02x", $0) }.joined(), expectedSecretHex)
     }
 
     func testParsePKCS8FormatYieldsExpected32ByteKey() throws {
-        let key = try SSHClient.parseEd25519Key(pem: pkcs8KeyPEM)
-        let raw = try XCTUnwrap(key.curve25519Key?.rawRepresentation)
+        let key = try SSHClient.parseEd25519RawKey(pem: pkcs8KeyPEM)
+        let raw = key.rawRepresentation
         XCTAssertEqual(raw.count, 32)
         XCTAssertEqual(raw.map { String(format: "%02x", $0) }.joined(), expectedSecretHex)
     }
 
     func testParseOpenSSHAndPKCS8Agree() throws {
-        let a = try SSHClient.parseEd25519Key(pem: opensshKeyPEM)
-        let b = try SSHClient.parseEd25519Key(pem: pkcs8KeyPEM)
-        let rawA = try XCTUnwrap(a.curve25519Key?.rawRepresentation)
-        let rawB = try XCTUnwrap(b.curve25519Key?.rawRepresentation)
+        let a = try SSHClient.parseEd25519RawKey(pem: opensshKeyPEM)
+        let b = try SSHClient.parseEd25519RawKey(pem: pkcs8KeyPEM)
+        let rawA = a.rawRepresentation
+        let rawB = b.rawRepresentation
         XCTAssertEqual(rawA, rawB)
     }
 

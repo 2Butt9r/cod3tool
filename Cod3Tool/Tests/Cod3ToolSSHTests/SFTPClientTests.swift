@@ -38,6 +38,11 @@ final class MockChannelProvider: SSHChannelProvider, @unchecked Sendable {
         lock.lock()
         sent.append(data)
         lock.unlock()
+        // Auto-reply SSH_FXP_VERSION (no request id; the uint32 after the
+        // type byte is the negotiated version) to SSH_FXP_INIT.
+        if data.count >= 5, data[data.startIndex + 4] == SFTPType.init_.rawValue {
+            feed(type: .version, requestId: 3, body: Data())
+        }
     }
 
     var sentJoined: Data {
@@ -50,8 +55,8 @@ final class MockChannelProvider: SSHChannelProvider, @unchecked Sendable {
     /// to the client as if it arrived on the channel stdout.
     func feed(type: SFTPType, requestId: UInt32, body: Data) {
         var packet = Data()
-        packet.appendUInt32(UInt32(8 + body.count))
-        packet.appendUInt32(UInt32(type.rawValue))
+        packet.appendUInt32(UInt32(5 + body.count))
+        packet.append(type.rawValue)
         packet.appendUInt32(requestId)
         packet.append(body)
         lock.lock()
@@ -85,8 +90,8 @@ private func nameBody(entries: [(String, String, Data)]) -> Data {
 
 private func attrsBody(
     flags: SFTPAttrFlags,
-    size: UInt64?,
-    permissions: UInt32?,
+    size: UInt64? = nil,
+    permissions: UInt32? = nil,
     atime: UInt32? = nil,
     mtime: UInt32? = nil
 ) -> Data {
@@ -110,14 +115,13 @@ final class SFTPClientTests: XCTestCase {
         let client = SFTPClient(provider: provider)
         try await client.connect()
 
-        // First packet must be SSH_FXP_INIT (type 1), request id 0,
+        // First packet must be SSH_FXP_INIT (type 1, no request id),
         // body = uint32 version 3.
         let first = provider.sent[0]
-        XCTAssertEqual(first.count, 4 + 8 + 4) // length + type + id + body
-        XCTAssertEqual(first.readUInt32(at: 0), 12, "length = 8 + body(4), excludes itself")
-        XCTAssertEqual(first.readUInt32(at: 4), UInt32(SFTPType.init_.rawValue))
-        XCTAssertEqual(first.readUInt32(at: 8), 0, "INIT request id is 0")
-        XCTAssertEqual(first.readUInt32(at: 12), 3, "body is protocol version 3")
+        XCTAssertEqual(first.count, 4 + 1 + 4) // length + type + body
+        XCTAssertEqual(first.readUInt32(at: 0), 5, "length = 1 + body(4), excludes itself")
+        XCTAssertEqual(first[first.startIndex + 4], SFTPType.init_.rawValue)
+        XCTAssertEqual(first.readUInt32(at: 5), 3, "body is protocol version 3")
     }
 
     func testRequestFramingAndRequestIdIncrement() async throws {
@@ -133,10 +137,10 @@ final class SFTPClientTests: XCTestCase {
         }
         let req = provider.sent[1]
         // body = string "/tmp" (4 + 4 bytes)
-        XCTAssertEqual(req.readUInt32(at: 0), 8 + 8, "length field")
-        XCTAssertEqual(req.readUInt32(at: 4), UInt32(SFTPType.realpath.rawValue))
-        XCTAssertEqual(req.readUInt32(at: 8), 1, "first request id after INIT is 1")
-        XCTAssertEqual(req.readString(at: 12), "/tmp", "body is the path string")
+        XCTAssertEqual(req.readUInt32(at: 0), 5 + 8, "length field")
+        XCTAssertEqual(req[req.startIndex + 4], SFTPType.realpath.rawValue)
+        XCTAssertEqual(req.readUInt32(at: 5), 1, "first request id after INIT is 1")
+        XCTAssertEqual(req.readString(at: 9), "/tmp", "body is the path string")
 
         // Respond: SSH_FXP_NAME with one entry -> realpath resolves.
         provider.feed(
@@ -183,7 +187,7 @@ final class SFTPClientTests: XCTestCase {
     func testParseAttributesMissingFieldsAreNil() {
         // Flag says size+permissions but the bytes only carry the size.
         var body = Data()
-        body.appendUInt32(UInt32([.size, .permissions].rawValue))
+        body.appendUInt32(SFTPAttrFlags([.size, .permissions]).rawValue)
         body.appendUInt64(42)
         let parsed = SFTPClient.parseAttributes(body)
         XCTAssertEqual(parsed.size, 42)
@@ -225,8 +229,8 @@ final class SFTPClientTests: XCTestCase {
         while provider.sent.count < 3 {
             try await Task.sleep(nanoseconds: 1_000_000)
         }
-        XCTAssertEqual(provider.sent[2].readUInt32(at: 4), UInt32(SFTPType.opendir.rawValue))
-        XCTAssertEqual(provider.sent[2].readUInt32(at: 8), 2)
+        XCTAssertEqual(provider.sent[2][provider.sent[2].startIndex + 4], SFTPType.opendir.rawValue)
+        XCTAssertEqual(provider.sent[2].readUInt32(at: 5), 2)
         var handleBody = Data()
         handleBody.appendString("dir-handle-1")
         provider.feed(type: .handle, requestId: 2, body: handleBody)
@@ -235,7 +239,7 @@ final class SFTPClientTests: XCTestCase {
         while provider.sent.count < 4 {
             try await Task.sleep(nanoseconds: 1_000_000)
         }
-        XCTAssertEqual(provider.sent[3].readUInt32(at: 4), UInt32(SFTPType.readdir.rawValue))
+        XCTAssertEqual(provider.sent[3][provider.sent[3].startIndex + 4], SFTPType.readdir.rawValue)
         let fileAttrs = attrsBody(
             flags: [.size, .permissions, .acmodtime],
             size: 100,
@@ -265,7 +269,7 @@ final class SFTPClientTests: XCTestCase {
         while provider.sent.count < 6 {
             try await Task.sleep(nanoseconds: 1_000_000)
         }
-        XCTAssertEqual(provider.sent[5].readUInt32(at: 4), UInt32(SFTPType.close.rawValue))
+        XCTAssertEqual(provider.sent[5][provider.sent[5].startIndex + 4], SFTPType.close.rawValue)
         provider.feedStatus(requestId: 5, code: .success, message: "")
 
         let entries = try await listTask.value
@@ -349,14 +353,14 @@ final class SFTPClientTests: XCTestCase {
 
         let task = Task { try await api.stat("/data/a.txt") }
         _ = try await waitForPacket(provider, count: 2, index: 1)
-        XCTAssertEqual(provider.sent[1].readUInt32(at: 4), UInt32(SFTPType.realpath.rawValue))
+        XCTAssertEqual(provider.sent[1][provider.sent[1].startIndex + 4], SFTPType.realpath.rawValue)
         feedRealpath(provider, requestId: 1, path: "/data/a.txt")
 
         _ = try await waitForPacket(provider, count: 3, index: 2)
-        XCTAssertEqual(provider.sent[2].readUInt32(at: 4), UInt32(SFTPType.stat.rawValue))
-        XCTAssertEqual(provider.sent[2].readString(at: 12), "/data/a.txt", "STAT body is the canonical path")
+        XCTAssertEqual(provider.sent[2][provider.sent[2].startIndex + 4], SFTPType.stat.rawValue)
+        XCTAssertEqual(provider.sent[2].readString(at: 9), "/data/a.txt", "STAT body is the canonical path")
         var attrsBody = Data()
-        attrsBody.appendUInt32(UInt32([.size, .permissions, .acmodtime].rawValue))
+        attrsBody.appendUInt32(SFTPAttrFlags([.size, .permissions, .acmodtime]).rawValue)
         attrsBody.appendUInt64(1234)
         attrsBody.appendUInt32(0o100_644)
         attrsBody.appendUInt32(0) // atime
@@ -381,16 +385,16 @@ final class SFTPClientTests: XCTestCase {
 
         // OPEN (id 2): verify flags = read (0x1).
         _ = try await waitForPacket(provider, count: 3, index: 2)
-        XCTAssertEqual(provider.sent[2].readUInt32(at: 4), UInt32(SFTPType.open.rawValue))
-        // OPEN body: string "/data/a.txt" (4+11) at 12, flags at 12+15.
-        XCTAssertEqual(provider.sent[2].readUInt32(at: 27), UInt32([.read].rawValue), "OPEN flags are read-only")
+        XCTAssertEqual(provider.sent[2][provider.sent[2].startIndex + 4], SFTPType.open.rawValue)
+        // OPEN body: string "/data/a.txt" (4+11) at 9, flags at 9+15.
+        XCTAssertEqual(provider.sent[2].readUInt32(at: 24), SFTPOpenFlags([.read]).rawValue, "OPEN flags are read-only")
         var handleBody = Data()
         handleBody.appendString("file-handle-1")
         provider.feed(type: .handle, requestId: 2, body: handleBody)
 
         // READ (id 3): reply with 5 bytes of data.
         _ = try await waitForPacket(provider, count: 4, index: 3)
-        XCTAssertEqual(provider.sent[3].readUInt32(at: 4), UInt32(SFTPType.read.rawValue))
+        XCTAssertEqual(provider.sent[3][provider.sent[3].startIndex + 4], SFTPType.read.rawValue)
         var dataBody = Data()
         dataBody.appendUInt32(5)
         dataBody.append(contentsOf: "hello".utf8)
@@ -398,7 +402,7 @@ final class SFTPClientTests: XCTestCase {
 
         // CLOSE (id 4): all requested bytes were delivered, no second READ.
         _ = try await waitForPacket(provider, count: 5, index: 4)
-        XCTAssertEqual(provider.sent[4].readUInt32(at: 4), UInt32(SFTPType.close.rawValue))
+        XCTAssertEqual(provider.sent[4][provider.sent[4].startIndex + 4], SFTPType.close.rawValue)
         provider.feedStatus(requestId: 4, code: .success, message: "")
 
         let bytes = try await task.value
@@ -416,18 +420,18 @@ final class SFTPClientTests: XCTestCase {
         feedRealpath(provider, requestId: 1, path: "/data/b.txt")
 
         // OPEN (id 2): flags = write | create | truncate (0x2 | 0x8 | 0x10 = 0x1A).
-        // OPEN body: string "/data/b.txt" (4+11) at 12, flags at 12+15.
+        // OPEN body: string "/data/b.txt" (4+11) at 9, flags at 9+15.
         _ = try await waitForPacket(provider, count: 3, index: 2)
-        XCTAssertEqual(provider.sent[2].readUInt32(at: 4), UInt32(SFTPType.open.rawValue))
-        XCTAssertEqual(provider.sent[2].readUInt32(at: 27), UInt32([.write, .create, .truncate].rawValue))
+        XCTAssertEqual(provider.sent[2][provider.sent[2].startIndex + 4], SFTPType.open.rawValue)
+        XCTAssertEqual(provider.sent[2].readUInt32(at: 24), SFTPOpenFlags([.write, .create, .truncate]).rawValue)
         var handleBody = Data()
         handleBody.appendString("file-handle-2")
         provider.feed(type: .handle, requestId: 2, body: handleBody)
 
         // WRITE (id 3): body = handle string (4+13) + offset uint64 + data string (4+6).
         _ = try await waitForPacket(provider, count: 4, index: 3)
-        XCTAssertEqual(provider.sent[3].readUInt32(at: 4), UInt32(SFTPType.write.rawValue))
-        let body = provider.sent[3].subdata(in: 12..<provider.sent[3].count)
+        XCTAssertEqual(provider.sent[3][provider.sent[3].startIndex + 4], SFTPType.write.rawValue)
+        let body = provider.sent[3].subdata(in: 9..<provider.sent[3].count)
         XCTAssertEqual(body.readString(at: 0), "file-handle-2")
         XCTAssertEqual(body.readUInt64(at: 17), 0, "first WRITE is at offset 0")
         let payload = body.readBytes(6, at: 17 + 8 + 4)
@@ -436,7 +440,7 @@ final class SFTPClientTests: XCTestCase {
 
         // CLOSE (id 4).
         _ = try await waitForPacket(provider, count: 5, index: 4)
-        XCTAssertEqual(provider.sent[4].readUInt32(at: 4), UInt32(SFTPType.close.rawValue))
+        XCTAssertEqual(provider.sent[4][provider.sent[4].startIndex + 4], SFTPType.close.rawValue)
         provider.feedStatus(requestId: 4, code: .success, message: "")
 
         try await task.value
@@ -449,11 +453,11 @@ final class SFTPClientTests: XCTestCase {
         let api: SFTPClientProtocol = client
 
         let task = Task { try await api.mkdir("/data/newdir") }
-        // mkdir sends SETSTAT directly (no REALPATH), id 1.
+        // mkdir sends SSH_FXP_MKDIR directly (no REALPATH), id 1.
         // body = string "/data/newdir" (4+12) + attrs (16 bytes).
         _ = try await waitForPacket(provider, count: 2, index: 1)
-        XCTAssertEqual(provider.sent[1].readUInt32(at: 4), UInt32(SFTPType.setstat.rawValue))
-        let body = provider.sent[1].subdata(in: 12..<provider.sent[1].count)
+        XCTAssertEqual(provider.sent[1][provider.sent[1].startIndex + 4], SFTPType.mkdir.rawValue)
+        let body = provider.sent[1].subdata(in: 9..<provider.sent[1].count)
         XCTAssertEqual(body.readString(at: 0), "/data/newdir")
         let attrs = SFTPClient.parseAttributes(body.readBytes(16, at: 16) ?? Data())
         XCTAssertEqual(attrs.permissions, 0o755, "mkdir requests 0o755")
@@ -471,8 +475,8 @@ final class SFTPClientTests: XCTestCase {
         let task = Task { try await api.rename("/data/old.txt", "/data/new.txt") }
         // body = string "/data/old.txt" (4+13) + string "/data/new.txt".
         _ = try await waitForPacket(provider, count: 2, index: 1)
-        XCTAssertEqual(provider.sent[1].readUInt32(at: 4), UInt32(SFTPType.rename.rawValue))
-        let body = provider.sent[1].subdata(in: 12..<provider.sent[1].count)
+        XCTAssertEqual(provider.sent[1][provider.sent[1].startIndex + 4], SFTPType.rename.rawValue)
+        let body = provider.sent[1].subdata(in: 9..<provider.sent[1].count)
         XCTAssertEqual(body.readString(at: 0), "/data/old.txt")
         XCTAssertEqual(body.readString(at: 17), "/data/new.txt")
         provider.feedStatus(requestId: 1, code: .success, message: "")
@@ -488,8 +492,8 @@ final class SFTPClientTests: XCTestCase {
 
         let task = Task { try await api.delete("/data/gone.txt") }
         _ = try await waitForPacket(provider, count: 2, index: 1)
-        XCTAssertEqual(provider.sent[1].readUInt32(at: 4), UInt32(SFTPType.remove.rawValue))
-        XCTAssertEqual(provider.sent[1].readString(at: 12), "/data/gone.txt")
+        XCTAssertEqual(provider.sent[1][provider.sent[1].startIndex + 4], SFTPType.remove.rawValue)
+        XCTAssertEqual(provider.sent[1].readString(at: 9), "/data/gone.txt")
         provider.feedStatus(requestId: 1, code: .success, message: "")
 
         try await task.value

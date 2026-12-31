@@ -14,23 +14,25 @@ public enum SFTPType: UInt8, Sendable {
     case close      = 4
     case read       = 5
     case write      = 6
-    case fstat      = 7
-    case setstat    = 8
-    case fsetstat   = 9
-    case opendir    = 10
-    case readdir    = 11
-    case remove     = 12
-    case rename     = 13
-    case link       = 14
-    case realpath   = 15
-    case canonicalize = 16
-    case readlink   = 17
-    case symlink    = 18
-    case status     = 100
-    case handle     = 101
-    case data       = 102
-    case name       = 103
-    case attrs      = 104
+    case lstat      = 7
+    case fstat      = 8
+    case setstat    = 9
+    case fsetstat   = 10
+    case opendir    = 11
+    case readdir    = 12
+    case remove     = 13
+    case mkdir      = 14
+    case rmdir      = 15
+    case realpath   = 16
+    case stat       = 17
+    case rename     = 18
+    case readlink   = 19
+    case symlink    = 20
+    case status     = 101
+    case handle     = 102
+    case data       = 103
+    case name       = 104
+    case attrs      = 105
     case extended   = 200
     case extendedReply = 201
 }
@@ -43,7 +45,10 @@ public enum SFTPStatus: UInt32, Sendable {
     case noSuchFile       = 2
     case permissionDenied = 3
     case failure          = 4
-    case notSupported     = 6
+    case badMessage       = 5
+    case noConnection     = 6
+    case connectionLost   = 7
+    case notSupported     = 8
 }
 
 // MARK: - Attribute Flags
@@ -53,9 +58,9 @@ public struct SFTPAttrFlags: OptionSet, Sendable {
     public init(rawValue: UInt32) { self.rawValue = rawValue }
 
     public static let size        = SFTPAttrFlags(rawValue: 0x0000_0001)
-    public static let permissions = SFTPAttrFlags(rawValue: 0x0000_0002)
-    public static let acmodtime   = SFTPAttrFlags(rawValue: 0x0000_0004)
-    public static let uidgid      = SFTPAttrFlags(rawValue: 0x1000_0000)
+    public static let uidgid      = SFTPAttrFlags(rawValue: 0x0000_0002)
+    public static let permissions = SFTPAttrFlags(rawValue: 0x0000_0004)
+    public static let acmodtime   = SFTPAttrFlags(rawValue: 0x0000_0008)
     public static let extended    = SFTPAttrFlags(rawValue: 0x8000_0000)
 }
 

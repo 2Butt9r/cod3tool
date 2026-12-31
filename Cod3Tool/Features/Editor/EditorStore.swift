@@ -6,6 +6,7 @@
 
 import Foundation
 import Combine
+import Cod3ToolCore
 import Cod3ToolSSH
 
 @MainActor

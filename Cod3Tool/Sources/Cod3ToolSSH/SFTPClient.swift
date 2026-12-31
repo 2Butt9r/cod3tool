@@ -13,7 +13,8 @@
 //    channel. `SSHClient` does not conform yet; a conforming adapter
 //    (e.g. one built on NIOSSH child channels) is the follow-up.
 //  - SFTP framing: every packet is `uint32 length` (length of
-//    type+request-id+body) + `uint32 type` + `uint32 request-id` + body.
+//    type+request-id+body) + `byte type` + `uint32 request-id` + body.
+//    SSH_FXP_INIT / SSH_FXP_VERSION carry no request id.
 //    All integers big-endian; strings are `uint32 length + UTF8 bytes`.
 //  - Responses are correlated to requests by request id. The
 //    SSH_FXP_VERSION reply (request id 0) is handled separately during
@@ -111,6 +112,10 @@ public final class SFTPClient: @unchecked Sendable {
     private var buffer = Data()
     /// Continuation waiting for the SSH_FXP_VERSION reply in `connect()`.
     private var versionContinuation: CheckedContinuation<UInt32, Error>?
+    /// VERSION reply that arrived before `connect()` started waiting.
+    private var negotiatedVersion: UInt32?
+    /// Responses that arrived before `request()` registered its waiter.
+    private var earlyResponses: [UInt32: Result<Data, Error>] = [:]
 
     public init(provider: SSHChannelProvider) {
         self.provider = provider
@@ -136,16 +141,32 @@ public final class SFTPClient: @unchecked Sendable {
         self.channel = channel
         lock.unlock()
 
-        // SSH_FXP_INIT: request id 0, body = uint32 protocol version (3).
+        // SSH_FXP_INIT: no request id, body = uint32 protocol version (3).
         var initBody = Data()
         initBody.appendUInt32(3)
-        try await sendPacket(type: .init_, requestId: 0, body: initBody)
+        try await sendPacket(type: .init_, requestId: nil, body: initBody)
 
-        // Wait for the SSH_FXP_VERSION reply.
-        let version = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<UInt32, Error>) in
-            lock.lock()
-            versionContinuation = cont
-            lock.unlock()
+        // Wait for the SSH_FXP_VERSION reply (it may already have arrived
+        // while sendPacket was in flight).
+        let version: UInt32
+        lock.lock()
+        let early = negotiatedVersion
+        negotiatedVersion = nil
+        lock.unlock()
+        if let early {
+            version = early
+        } else {
+            version = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<UInt32, Error>) in
+                lock.lock()
+                if let arrived = negotiatedVersion {
+                    negotiatedVersion = nil
+                    lock.unlock()
+                    cont.resume(returning: arrived)
+                } else {
+                    versionContinuation = cont
+                    lock.unlock()
+                }
+            }
         }
         guard version == 3 else {
             throw SFTPClientError.protocolError(reason: "server negotiated SFTP version \(version), expected 3")
@@ -200,7 +221,7 @@ public final class SFTPClient: @unchecked Sendable {
         var entries: [RemoteEntry] = []
         do {
         while true {
-            var response = try await request(.wireReaddir, body: Data().appendingString(handle))
+            var response = try await request(.readdir, body: Data().appendingString(handle))
             // SSH_FXP_NAME: uint32 count + (string filename, string longentry, attrs)*
             let count = response.readUInt32()
             if count == 0 { break } // EOF
@@ -211,6 +232,7 @@ public final class SFTPClient: @unchecked Sendable {
                     throw SFTPClientError.protocolError(reason: "READDIR response truncated")
                 }
                 let attrs = Self.parseAttributes(response)
+                response.removeFirst(Swift.min(Self.attributesByteCount(response), response.count))
                 if filename == "." || filename == ".." { continue }
                 let permissions = attrs.permissions
                 entries.append(RemoteEntry(
@@ -233,7 +255,7 @@ public final class SFTPClient: @unchecked Sendable {
     /// Stat a file or directory (path is canonicalized first).
     public func stat(_ path: String) async throws -> SFTPAttributes {
         let real = try await realpath(path)
-        let response = try await request(.wireStat, body: Data().appendingString(real))
+        let response = try await request(.stat, body: Data().appendingString(real))
         return Self.parseAttributes(response)
     }
 
@@ -297,7 +319,7 @@ public final class SFTPClient: @unchecked Sendable {
         attrs.atime = 0
         attrs.mtime = 0
         let body = Data().appendingString(path).appending(Self.encodeAttributes(attrs))
-        _ = try await request(.wireMkdir, body: body)
+        _ = try await request(.mkdir, body: body)
     }
 
     /// Rename (move) a file or directory.
@@ -305,12 +327,12 @@ public final class SFTPClient: @unchecked Sendable {
         var body = Data()
         body.appendString(old)
         body.appendString(new)
-        _ = try await request(.wireRename, body: body)
+        _ = try await request(.rename, body: body)
     }
 
     /// Remove a file or empty directory.
     public func remove(_ path: String) async throws {
-        _ = try await request(.wireRemove, body: Data().appendingString(path))
+        _ = try await request(.remove, body: Data().appendingString(path))
     }
 
     /// Remove a file or empty directory (`SFTPClientProtocol` spelling).
@@ -337,21 +359,31 @@ public final class SFTPClient: @unchecked Sendable {
 
         try await sendPacket(type: type, requestId: id, body: body)
 
-        let response = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
+        // The response may already have arrived while sending.
+        lock.lock()
+        let early = earlyResponses.removeValue(forKey: id)
+        lock.unlock()
+        if let early { return try early.get() }
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
             lock.lock()
-            pending[id] = cont
-            lock.unlock()
+            if let arrived = earlyResponses.removeValue(forKey: id) {
+                lock.unlock()
+                cont.resume(with: arrived)
+            } else {
+                pending[id] = cont
+                lock.unlock()
+            }
         }
-        return response
     }
 
-    /// Frame a packet (`uint32 length + uint32 type + uint32 id + body`)
-    /// and send it on the channel.
-    private func sendPacket(type: SFTPType, requestId: UInt32, body: Data) async throws {
+    /// Frame a packet (`uint32 length + byte type + uint32 id + body`)
+    /// and send it on the channel. A nil request id (SSH_FXP_INIT) omits
+    /// the id field entirely.
+    private func sendPacket(type: SFTPType, requestId: UInt32?, body: Data) async throws {
         var packet = Data()
-        packet.appendUInt32(UInt32(8 + body.count))
-        packet.appendUInt32(UInt32(type.rawValue))
-        packet.appendUInt32(requestId)
+        packet.appendUInt32(UInt32(1 + (requestId == nil ? 0 : 4) + body.count))
+        packet.append(type.rawValue)
+        if let requestId { packet.appendUInt32(requestId) }
         packet.append(body)
         let channel = {
             lock.lock()
@@ -376,49 +408,55 @@ public final class SFTPClient: @unchecked Sendable {
             lock.lock()
             guard buffer.count >= 4 else { lock.unlock(); break }
             let length = buffer.readUInt32(at: 0) ?? 0
-            guard UInt64(length) >= 8, UInt64(length) <= UInt64(buffer.count - 4) else {
+            guard UInt64(length) >= 5, UInt64(length) <= UInt64(buffer.count - 4) else {
                 lock.unlock(); break
             }
             let frame = buffer.subdata(in: 4..<(4 + Int(length)))
             buffer.removeSubrange(0..<4 + Int(length))
             lock.unlock()
 
-            guard frame.count >= 8,
-                  let type = frame.readUInt32(at: 0),
-                  let requestId = frame.readUInt32(at: 4)
+            guard frame.count >= 5,
+                  let requestId = frame.readUInt32(at: 1)
             else {
                 continue
             }
-            frames.append((type, requestId, frame.subdata(in: 8..<frame.count)))
+            let type = UInt32(frame[frame.startIndex])
+            frames.append((type, requestId, frame.subdata(in: 5..<frame.count)))
         }
 
         for frame in frames {
             if frame.type == UInt32(SFTPType.version.rawValue) {
-                // SSH_FXP_VERSION reply: body = uint32 version.
-                let version = frame.body.readUInt32(at: 0)
+                // SSH_FXP_VERSION reply has no request id: the uint32 right
+                // after the type byte (parsed above as requestId) is the
+                // negotiated protocol version.
+                let version: UInt32? = frame.requestId
                 lock.lock()
                 let cont = versionContinuation
                 versionContinuation = nil
+                if cont == nil { negotiatedVersion = version ?? 0 }
                 lock.unlock()
                 cont?.resume(returning: version ?? 0)
             } else {
+                let result: Result<Data, Error>
+                if frame.type == UInt32(SFTPType.status.rawValue) {
+                    let code = frame.body.readUInt32(at: 0) ?? 0
+                    let message = frame.body.readString(at: 4) ?? ""
+                    if let status = SFTPStatus(rawValue: code) {
+                        result = .failure(SFTPStatusError(code: status, message: message))
+                    } else {
+                        result = .failure(SFTPStatusError(code: .failure, message: "unknown status code \(code): \(message)"))
+                    }
+                } else {
+                    result = .success(frame.body)
+                }
                 lock.lock()
                 let cont = pending.removeValue(forKey: frame.requestId)
-                lock.unlock()
-                if let cont {
-                    if frame.type == UInt32(SFTPType.status.rawValue) {
-                        let code = frame.body.readUInt32(at: 0) ?? 0
-                        let message = frame.body.readString(at: 4) ?? ""
-                        if let status = SFTPStatus(rawValue: code) {
-                            cont.resume(throwing: SFTPStatusError(code: status, message: message))
-                        } else {
-                            cont.resume(throwing: SFTPStatusError(code: .failure, message: "unknown status code \(code): \(message)"))
-                        }
-                    } else {
-                        cont.resume(returning: frame.body)
-                    }
+                if cont == nil {
+                    // Waiter not registered yet (response beat request()).
+                    earlyResponses[frame.requestId] = result
                 }
-                // Unknown request id: drop.
+                lock.unlock()
+                cont?.resume(with: result)
             }
         }
     }
@@ -454,7 +492,7 @@ public final class SFTPClient: @unchecked Sendable {
     }
 
     private func openDirectory(_ path: String) async throws -> String {
-        var response = try await request(.wireOpendir, body: Data().appendingString(path))
+        var response = try await request(.opendir, body: Data().appendingString(path))
         guard let handle = response.readString() else {
             throw SFTPClientError.protocolError(reason: "OPENDIR response truncated")
         }
@@ -490,14 +528,14 @@ public final class SFTPClient: @unchecked Sendable {
         }
 
         if attrs.flags.contains(.size) { attrs.size = takeUInt64() }
+        if attrs.flags.contains(.uidgid) {
+            attrs.uid = takeUInt32()
+            attrs.gid = takeUInt32()
+        }
         if attrs.flags.contains(.permissions) { attrs.permissions = takeUInt32() }
         if attrs.flags.contains(.acmodtime) {
             attrs.atime = takeUInt32()
             attrs.mtime = takeUInt32()
-        }
-        if attrs.flags.contains(.uidgid) {
-            attrs.uid = takeUInt32()
-            attrs.gid = takeUInt32()
         }
         if attrs.flags.contains(.extended) {
             let count = takeUInt32() ?? 0
@@ -514,19 +552,43 @@ public final class SFTPClient: @unchecked Sendable {
         var body = Data()
         body.appendUInt32(attrs.flags.rawValue)
         if attrs.flags.contains(.size) { body.appendUInt64(attrs.size ?? 0) }
+        if attrs.flags.contains(.uidgid) {
+            body.appendUInt32(attrs.uid ?? 0)
+            body.appendUInt32(attrs.gid ?? 0)
+        }
         if attrs.flags.contains(.permissions) { body.appendUInt32(attrs.permissions ?? 0) }
         if attrs.flags.contains(.acmodtime) {
             body.appendUInt32(attrs.atime ?? 0)
             body.appendUInt32(attrs.mtime ?? 0)
         }
-        if attrs.flags.contains(.uidgid) {
-            body.appendUInt32(attrs.uid ?? 0)
-            body.appendUInt32(attrs.gid ?? 0)
-        }
         if attrs.flags.contains(.extended) {
             body.appendUInt32(0) // no extended pairs
         }
         return body
+    }
+
+    /// Byte length of the SSH_FXP_ATTRS structure at the start of `body`
+    /// (used to advance past one entry's attrs inside SSH_FXP_NAME).
+    internal static func attributesByteCount(_ body: Data) -> Int {
+        let flags = SFTPAttrFlags(rawValue: body.readUInt32(at: 0) ?? 0)
+        var count = 4
+        if flags.contains(.size) { count += 8 }
+        if flags.contains(.uidgid) { count += 8 }
+        if flags.contains(.permissions) { count += 4 }
+        if flags.contains(.acmodtime) { count += 8 }
+        if flags.contains(.extended) {
+            var offset = count
+            let pairs = body.readUInt32(at: offset) ?? 0
+            offset += 4
+            for _ in 0..<pairs {
+                for _ in 0..<2 {
+                    let len = body.readUInt32(at: offset) ?? 0
+                    offset += 4 + Int(len)
+                }
+            }
+            count = offset
+        }
+        return count
     }
 }
 
@@ -634,20 +696,4 @@ extension Data {
         }
         return result
     }
-}
-
-// MARK: - Correct SFTP v3 wire values
-
-/// `SFTPType` in SFTPTypes.swift assigns several cases values that do not
-/// match draft-ietf-secsh-filexfer-02 (e.g. opendir/readdir/remove/rename
-/// are shifted, stat/mkdir are missing). Until that file is corrected,
-/// requests use these wire-correct values: OPENDIR 11, READDIR 12,
-/// REMOVE 13, MKDIR 14, STAT 16, RENAME 17.
-extension SFTPType {
-    static var wireOpendir: SFTPType { SFTPType(rawValue: 11)! }
-    static var wireReaddir: SFTPType { SFTPType(rawValue: 12)! }
-    static var wireRemove: SFTPType { SFTPType(rawValue: 13)! }
-    static var wireMkdir: SFTPType { SFTPType(rawValue: 14)! }
-    static var wireStat: SFTPType { SFTPType(rawValue: 16)! }
-    static var wireRename: SFTPType { SFTPType(rawValue: 17)! }
 }
