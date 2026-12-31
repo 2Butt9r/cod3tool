@@ -257,9 +257,11 @@ public final class SSHClient: @unchecked Sendable {
     /// Run all queued channel work on the calling thread, then push any
     /// outbound bytes to the transport.
     private func pump() {
-        let ran = self.executor.pump()
-        if ran {
+        for _ in 0..<8 {
+            let ran = self.executor.pump()
+            self.channel?.embeddedEventLoop.run()
             self.drainOutbound()
+            if !ran { break }
         }
     }
 

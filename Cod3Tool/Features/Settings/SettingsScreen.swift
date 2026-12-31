@@ -58,7 +58,7 @@ struct SettingsScreen: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Section("預覽") {
+                Section {
                     TextField("檔案大小上限（KB）", text: $fileSizeLimitKBText)
                         .keyboardType(.numberPad)
                     TextField("分段編輯一段大小（KB）", text: $chunkSizeKBText)
@@ -71,6 +71,8 @@ struct SettingsScreen: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                } header: {
+                    Text("預覽")
                 } footer: {
                     Text("超過上限的檔案會先警告、預設以唯讀預覽打開；可選擇分段編輯模式。預設上限 1 MB（1024 KB），一段 256 KB。")
                         .font(.footnote)

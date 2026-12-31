@@ -29,7 +29,7 @@ jobs:
         run: swift build
       - name: Test
         working-directory: Cod3Tool
-        run: swift test
+        run: timeout 600 swift test --verbose
 
   spike1-ssh:
     runs-on: ubuntu-24.04
@@ -58,4 +58,4 @@ jobs:
         working-directory: Cod3Tool
         run: |
           swift build --product SpikeRunner
-          ./.build/debug/SpikeRunner --host 127.0.0.1 --port 2222 --user $USER --key /tmp/cod3tool-spike/user_ed25519 --command 'echo hello'
+          timeout 120 ./.build/debug/SpikeRunner --host 127.0.0.1 --port 2222 --user $USER --key /tmp/cod3tool-spike/user_ed25519 --command 'echo hello' || { echo "SPIKE FAILED/TIMED OUT"; cat /tmp/sshd_spike.log; exit 1; }
