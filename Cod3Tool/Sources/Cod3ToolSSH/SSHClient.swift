@@ -204,6 +204,11 @@ public final class SSHClient: @unchecked Sendable {
                     try sync.addHandler(capture)
                 }
             }
+            sshPromise.futureResult.assumeIsolatedUnsafeUnchecked().whenSuccess { childChannel in
+                FileHandle.standardOutput.write(Data("[ssh] exec channel open confirmed\n".utf8))
+                capture.sendRequest(on: childChannel)
+                self.pump()
+            }
             sshPromise.futureResult.assumeIsolatedUnsafeUnchecked().whenFailure { error in
                 promise.fail(error)
             }
@@ -247,7 +252,7 @@ public final class SSHClient: @unchecked Sendable {
     /// Feed one inbound chunk into the channel. Called from the transport's
     /// read thread (possibly re-entrantly); serialized through the executor.
     func feed(_ data: Data) {
-        FileHandle.standardError.write(Data("[ssh] feed \(data.count) bytes\n".utf8))
+        FileHandle.standardOutput.write(Data("[ssh] feed \(data.count) bytes\n".utf8))
         self.executor.queue {
             guard let channel = self.channel, channel.isActive else { return }
             var buffer = channel.allocator.buffer(capacity: data.count)
@@ -281,7 +286,7 @@ public final class SSHClient: @unchecked Sendable {
         while let buffer = try? channel.readOutbound(as: ByteBuffer.self) {
             guard buffer.readableBytes > 0 else { continue }
             let bytes = Data(buffer.getBytes(at: buffer.readerIndex, length: buffer.readableBytes) ?? [])
-            FileHandle.standardError.write(Data("[ssh] drain \(bytes.count) bytes\n".utf8))
+            FileHandle.standardOutput.write(Data("[ssh] drain \(bytes.count) bytes\n".utf8))
             let previous = self.sendChain
             self.sendChain = Task { [transport] in
                 _ = await previous?.value
@@ -542,21 +547,27 @@ private final class ExecCaptureHandler: ChannelInboundHandler {
     }
 
     func channelActive(context: ChannelHandlerContext) {
-        FileHandle.standardError.write(Data("[ssh] exec channel active\n".utf8))
+        FileHandle.standardOutput.write(Data("[ssh] exec channel active\n".utf8))
+        context.fireChannelActive()
+    }
+
+    /// Send the exec request exactly once, from whichever of
+    /// channelActive / open-confirmation happens first.
+    func sendRequest(on channel: Channel) {
         self.lock.lock()
         let send = !self.commandSent
         if send { self.commandSent = true }
         self.lock.unlock()
         if send {
+            FileHandle.standardOutput.write(Data("[ssh] sending exec request\n".utf8))
             let request = SSHChannelRequestEvent.ExecRequest(command: self.command, wantReply: false)
-            context.triggerUserOutboundEvent(request)
+            _ = channel.triggerUserOutboundEvent(request)
         }
-        context.fireChannelActive()
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         let channelData = self.unwrapInboundIn(data)
-        FileHandle.standardError.write(Data("[ssh] exec channel read\n".utf8))
+        FileHandle.standardOutput.write(Data("[ssh] exec channel read\n".utf8))
         guard case .byteBuffer(let bytes) = channelData.data else {
             context.fireChannelRead(data)
             return

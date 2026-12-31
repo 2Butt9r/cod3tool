@@ -1,4 +1,4 @@
-﻿// TreeSitterHighlighter.swift
+// TreeSitterHighlighter.swift
 // tree-sitter-backed tokenizer (語法高亮 todo item, option A). Plugs into the
 // `SyntaxTokenizer` protocol used by HighlightEngine, so the hybrid policy
 // (small files local, large files visible-range) is unchanged.
@@ -66,7 +66,8 @@ public final class TreeSitterHighlighter: SyntaxTokenizer, @unchecked Sendable {
               let tree = parser.parse(text),
               let query = config.queries[.highlights] else { return [] }
         var spans: [HighlightSpan] = []
-        while let match = query.execute(in: tree).next() {
+        let cursor = query.execute(in: tree)
+        while let match = cursor.next() {
             for cap in match.captures {
                 let name = cap.nameComponents.first ?? ""
                 if let kind = Self.kind(name) {
