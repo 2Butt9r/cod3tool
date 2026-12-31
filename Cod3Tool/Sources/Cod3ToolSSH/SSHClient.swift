@@ -108,6 +108,7 @@ public final class SSHClient: @unchecked Sendable {
     private var closed = false
     var firstError: Error?
     private var execInFlight = false
+    private var sendChain: Task<Void, Never>?
 
     /// Create a client. The transport is not connected yet; call `connect()`.
     ///
@@ -168,6 +169,7 @@ public final class SSHClient: @unchecked Sendable {
             self?.feed(chunk)
         }
         try await transport.connect()
+        self.pump()
     }
 
     /// Open an exec channel, run `command`, and collect stdout/stderr until
@@ -207,6 +209,7 @@ public final class SSHClient: @unchecked Sendable {
             }
             return promise.futureResult
         }
+        self.pump()
         do {
             return try await future.get()
         } catch {
@@ -267,7 +270,9 @@ public final class SSHClient: @unchecked Sendable {
         while let buffer = try? channel.readOutbound(as: ByteBuffer.self) {
             guard buffer.readableBytes > 0 else { continue }
             let bytes = Data(buffer.getBytes(at: buffer.readerIndex, length: buffer.readableBytes) ?? [])
-            Task { [transport] in
+            let previous = self.sendChain
+            self.sendChain = Task { [transport] in
+                _ = await previous?.value
                 try? await transport.send(bytes)
             }
         }

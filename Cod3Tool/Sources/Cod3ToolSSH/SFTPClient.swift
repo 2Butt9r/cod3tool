@@ -411,7 +411,7 @@ public final class SFTPClient: @unchecked Sendable {
             guard UInt64(length) >= 5, UInt64(length) <= UInt64(buffer.count - 4) else {
                 lock.unlock(); break
             }
-            let frame = buffer.subdata(in: 4..<(4 + Int(length)))
+            let frame = Data(buffer.subdata(in: (buffer.startIndex + 4)..<(buffer.startIndex + 4 + Int(length))))
             buffer.removeSubrange(0..<4 + Int(length))
             lock.unlock()
 
@@ -421,7 +421,7 @@ public final class SFTPClient: @unchecked Sendable {
                 continue
             }
             let type = UInt32(frame[frame.startIndex])
-            frames.append((type, requestId, frame.subdata(in: 5..<frame.count)))
+            frames.append((type, requestId, Data(frame.subdata(in: 5..<frame.count))))
         }
 
         for frame in frames {
@@ -441,7 +441,9 @@ public final class SFTPClient: @unchecked Sendable {
                 if frame.type == UInt32(SFTPType.status.rawValue) {
                     let code = frame.body.readUInt32(at: 0) ?? 0
                     let message = frame.body.readString(at: 4) ?? ""
-                    if let status = SFTPStatus(rawValue: code) {
+                    if code == SFTPStatus.success.rawValue {
+                        result = .success(Data())
+                    } else if let status = SFTPStatus(rawValue: code) {
                         result = .failure(SFTPStatusError(code: status, message: message))
                     } else {
                         result = .failure(SFTPStatusError(code: .failure, message: "unknown status code \(code): \(message)"))
@@ -514,7 +516,7 @@ public final class SFTPClient: @unchecked Sendable {
         func take(_ count: Int) -> Data? {
             guard offset + count <= body.count else { return nil }
             defer { offset += count }
-            return body.subdata(in: offset..<(offset + count))
+            return Data(body.subdata(in: (body.startIndex + offset)..<(body.startIndex + offset + count)))
         }
         func takeUInt32() -> UInt32? { take(4)?.readUInt32(at: 0) }
         func takeUInt64() -> UInt64? {

@@ -312,7 +312,7 @@ final class SFTPClientTests: XCTestCase {
         XCTAssertEqual(utf8.count, 10, "測(3)+試(3)+.(1)+t(1)+x(1)+t(1)")
         XCTAssertEqual(data.count, 4 + utf8.count)
         XCTAssertEqual(data.readUInt32(at: 0), 10, "length prefix is byte count, big-endian")
-        XCTAssertEqual(data.readBytes(Int(data.count - utf8.count), at: 4), utf8)
+        XCTAssertEqual(data.readBytes(utf8.count, at: 4), utf8)
         XCTAssertEqual(data.readString(at: 0), name, "round-trips through readString")
     }
 
