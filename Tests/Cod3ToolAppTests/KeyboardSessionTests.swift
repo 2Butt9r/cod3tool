@@ -84,7 +84,7 @@ final class KeyboardSessionTests: XCTestCase {
 
     func testMoveCursorForwardsToEditorWhenSet() {
         session.moveCursor(deltaX: 2, deltaY: -1)
-        XCTAssertEqual(editor.cursorMoves, [(2, -1)])
+        XCTAssertEqual(editor.cursorMoves.map { [$0.0, $0.1] }, [[2, -1]])
     }
 
     func testMoveCursorFallsBackToCallbackWithoutEditor() {
@@ -92,7 +92,7 @@ final class KeyboardSessionTests: XCTestCase {
         var moves: [(Int, Int)] = []
         session.onCursorMove = { moves.append(($0, $1)) }
         session.moveCursor(deltaX: -3, deltaY: 1)
-        XCTAssertEqual(moves, [(-3, 1)])
+        XCTAssertEqual(moves.map { [$0.0, $0.1] }, [[-3, 1]])
     }
 
     // MARK: Shift 切換（tap → shift → caps lock → off）
