@@ -46,7 +46,9 @@ jobs:
       - name: Package unsigned IPA
         working-directory: Cod3Tool
         run: |
-          APP=$(find DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          ls DerivedData/Build/Products/
+          APP=$(find DerivedData/Build/Products -maxdepth 2 -name '*.app' | head -1)
+          echo "APP=$APP"
           mkdir -p payload-ipa/Payload
           cp -R "$APP" payload-ipa/Payload/
           cd payload-ipa && zip -qr ../Cod3Tool-unsigned.ipa Payload && cd ..
