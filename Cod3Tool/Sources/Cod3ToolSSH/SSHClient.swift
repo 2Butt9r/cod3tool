@@ -275,6 +275,8 @@ public final class SSHClient: @unchecked Sendable {
             guard let self else { return }
             for _ in 0..<8 {
                 self.channel?.embeddedEventLoop.run()
+                self.channel?.pipeline.fireChannelReadComplete()
+                self.channel?.embeddedEventLoop.run()
                 self.drainOutbound()
             }
         }
@@ -437,7 +439,19 @@ private final class PipelineObserver: ChannelInboundHandler {
         self.client = client
     }
 
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let buffer = self.unwrapInboundIn(data)
+        FileHandle.standardOutput.write(Data("[ssh] observer read \(buffer.readableBytes) bytes\n".utf8))
+        context.fireChannelRead(data)
+    }
+
+    func channelReadComplete(context: ChannelHandlerContext) {
+        FileHandle.standardOutput.write(Data("[ssh] observer readComplete\n".utf8))
+        context.fireChannelReadComplete()
+    }
+
     func channelInactive(context: ChannelHandlerContext) {
+        FileHandle.standardOutput.write(Data("[ssh] observer inactive\n".utf8))
         self.client.stateLock.lock()
         if self.client.firstError == nil {
             self.client.firstError = SSHClient.SSHClientError.notConnected
@@ -447,6 +461,7 @@ private final class PipelineObserver: ChannelInboundHandler {
     }
 
     func errorCaught(context: ChannelHandlerContext, error: Error) {
+        FileHandle.standardOutput.write(Data("[ssh] observer error \(error)\n".utf8))
         self.client.stateLock.lock()
         if self.client.firstError == nil { self.client.firstError = error }
         self.client.stateLock.unlock()
