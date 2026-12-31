@@ -24,7 +24,7 @@ public final class KeyboardInputView: UIInputView {
     public let mode: KeyboardMode
 
     /// The hosting controller for the SwiftUI `KeyboardView`.
-    private let hosting: UIHostingController<AnyView>
+    private var hosting: UIHostingController<AnyView>?
 
     /// The text view this keyboard is attached to (weak: the text view
     /// owns us through its `inputView` property).
@@ -53,6 +53,7 @@ public final class KeyboardInputView: UIInputView {
         let bridge = TextBridge(wrapped: text)
         self.mode = mode
         self.textBridge = bridge
+        super.init(frame: .zero)
         self.hosting = UIHostingController(rootView: AnyView(
             KeyboardView(
                 text: bridge.binding,
@@ -74,7 +75,6 @@ public final class KeyboardInputView: UIInputView {
                 textEditor: textEditor
             )
         ))
-        super.init(frame: .zero)
         backgroundColor = .clear
 
         // Hardware keyboard connected → hide the custom keyboard so the
@@ -88,7 +88,7 @@ public final class KeyboardInputView: UIInputView {
             .store(in: &cancellables)
         applyHardwareKeyboardState(HardwareKeyboardMonitor.shared.isHardwareKeyboardConnected)
 
-        guard let view = hosting.view else { return }
+        guard let view = hosting?.view else { return }
         view.backgroundColor = .clear
         addSubview(view)
         view.translatesAutoresizingMaskIntoConstraints = false

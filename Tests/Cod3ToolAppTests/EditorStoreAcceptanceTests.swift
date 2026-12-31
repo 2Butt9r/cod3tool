@@ -144,7 +144,7 @@ final class EditorStoreAcceptanceTests: XCTestCase {
         do {
             try await store.save(tabID: tab.id)
             XCTFail("expected SaveError.conflict when remote changed")
-        catch SaveError.conflict {
+        } catch SaveError.conflict {
             // Expected: EditorTabContent surfaces the 覆寫/另存新檔 prompt.
         }
 
