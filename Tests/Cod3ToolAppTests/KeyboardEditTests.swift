@@ -5,7 +5,7 @@ import XCTest
 /// without touching UIKit, so a keypress never triggers a full-file recompute.
 final class KeyboardEditTests: XCTestCase {
     func testInsertAtCursor() {
-        let result = KeyboardEditPlanner.insert(text: "heo", cursor: 2, characters: "l")
+        let result = KeyboardEditPlanner.insert(text: "helo", cursor: 2, characters: "l")
         XCTAssertEqual(result.text, "hello")
         XCTAssertEqual(result.cursor, 3)
     }
