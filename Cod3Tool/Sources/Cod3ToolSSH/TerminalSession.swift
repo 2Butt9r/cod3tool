@@ -111,6 +111,7 @@ public final class TerminalSession: @unchecked Sendable {
     private let executor = TerminalSerialExecutor()
     let stateLock = NSLock()
     private var channel: EmbeddedChannel?
+    private var sendChain: Task<Void, Never>?
     private var childChannel: Channel?
     private var closed = false
     var firstError: Error?
@@ -230,6 +231,7 @@ public final class TerminalSession: @unchecked Sendable {
             self?.feed(chunk)
         }
         try await transport.connect()
+        self.pump()
 
         do {
             try await readyFuture.get()
@@ -250,14 +252,13 @@ public final class TerminalSession: @unchecked Sendable {
     public func write(_ data: Data) async throws {
         let childChannel = self.childChannel
         guard let childChannel else { throw SessionError.notConnected }
-        var buffer = childChannel.allocator.buffer(capacity: data.count)
-        buffer.writeBytes(data)
-        let payload = SSHChannelData(type: .channel, data: .byteBuffer(buffer))
-        do {
-            try await childChannel.writeAndFlush(NIOAny(payload)).get()
-        } catch {
-            throw SessionError.channelClosed
+        self.executor.queue {
+            var buffer = childChannel.allocator.buffer(capacity: data.count)
+            buffer.writeBytes(data)
+            let payload = SSHChannelData(type: .channel, data: .byteBuffer(buffer))
+            childChannel.writeAndFlush(NIOAny(payload), promise: nil)
         }
+        self.pump()
     }
 
     /// Resize the remote PTY. The remote shell (and any TUI running in
@@ -271,11 +272,10 @@ public final class TerminalSession: @unchecked Sendable {
             terminalPixelWidth: 0,
             terminalPixelHeight: 0
         )
-        do {
-            try await childChannel.triggerUserOutboundEvent(request).get()
-        } catch {
-            throw SessionError.channelClosed
+        self.executor.queue {
+            _ = childChannel.triggerUserOutboundEvent(request)
         }
+        self.pump()
     }
 
     /// Close the shell channel, the SSH connection, and the transport.
@@ -324,11 +324,12 @@ public final class TerminalSession: @unchecked Sendable {
     /// Run all queued channel work on the calling thread, then push any
     /// outbound bytes to the transport.
     private func pump() {
-        for _ in 0..<8 {
-            let ran = self.executor.pump()
-            self.channel?.embeddedEventLoop.run()
-            self.drainOutbound()
-            if !ran { break }
+        self.executor.queue { [weak self] in
+            guard let self else { return }
+            for _ in 0..<8 {
+                self.channel?.embeddedEventLoop.run()
+                self.drainOutbound()
+            }
         }
     }
 
@@ -339,7 +340,9 @@ public final class TerminalSession: @unchecked Sendable {
         while let buffer = try? channel.readOutbound(as: ByteBuffer.self) {
             guard buffer.readableBytes > 0 else { continue }
             let bytes = Data(buffer.getBytes(at: buffer.readerIndex, length: buffer.readableBytes) ?? [])
-            Task { [transport] in
+            let previous = self.sendChain
+            self.sendChain = Task { [transport] in
+                _ = await previous?.value
                 try? await transport.send(bytes)
             }
         }
@@ -682,26 +685,34 @@ private final class TerminalHostKeyDelegate: NIOSSHClientServerAuthenticationDel
 /// thread-safe) without data races. (Same design as the one in
 /// SSHClient.swift and ChannelProvider.swift, both private.)
 private final class TerminalSerialExecutor: @unchecked Sendable {
-    private let lock = NSLock()
+    private let condition = NSCondition()
     private var queue: [() -> Void] = []
+    private var started = false
 
     func queue(_ closure: @escaping () -> Void) {
-        self.lock.lock()
+        self.condition.lock()
         self.queue.append(closure)
-        self.lock.unlock()
+        if !self.started {
+            self.started = true
+            let thread = Thread { [weak self] in self?.loop() }
+            thread.name = "Cod3ToolSSH.channel"
+            thread.start()
+        }
+        self.condition.signal()
+        self.condition.unlock()
     }
 
-    /// Run every queued closure, in order, on the calling thread.
-    @discardableResult
-    func pump() -> Bool {
+    /// The dedicated channel thread: every queued closure runs here, in
+    /// order, so the EmbeddedChannel and its EmbeddedEventLoop are only
+    /// ever touched from this one thread.
+    private func loop() {
         while true {
-            self.lock.lock()
-            guard !self.queue.isEmpty else {
-                self.lock.unlock()
-                return false
+            self.condition.lock()
+            while self.queue.isEmpty {
+                self.condition.wait()
             }
             let closure = self.queue.removeFirst()
-            self.lock.unlock()
+            self.condition.unlock()
             closure()
         }
     }
@@ -717,7 +728,6 @@ private final class TerminalSerialExecutor: @unchecked Sendable {
                     continuation.resume(throwing: error)
                 }
             }
-            _ = self.pump()
         }
     }
 }

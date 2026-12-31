@@ -88,7 +88,7 @@ public final class KeyboardInputView: UIInputView {
             .store(in: &cancellables)
         applyHardwareKeyboardState(HardwareKeyboardMonitor.shared.isHardwareKeyboardConnected)
 
-        let view = hosting.view
+        guard let view = hosting.view else { return }
         view.backgroundColor = .clear
         addSubview(view)
         view.translatesAutoresizingMaskIntoConstraints = false
@@ -109,7 +109,7 @@ public final class KeyboardInputView: UIInputView {
     public func attach(to view: UIView) {
         attachedView = view
         hardwareKeyboardDetached = false
-        view.inputView = self
+        setInputView(self)
         applyHardwareKeyboardState(HardwareKeyboardMonitor.shared.isHardwareKeyboardConnected)
     }
 
@@ -150,10 +150,27 @@ public final class KeyboardInputView: UIInputView {
         guard let view = attachedView else { return }
         if connected {
             hardwareKeyboardDetached = true
-            view.inputView = nil
+            setInputView(nil)
         } else {
             hardwareKeyboardDetached = false
-            view.inputView = self
+            setInputView(self)
+        }
+    }
+
+    /// UIView.inputView is get-only; UITextView/UITextField override it
+    /// as settable. Other first responders (SwiftTerm's TerminalView) get
+    /// it through their setter if they provide one.
+    private func setInputView(_ value: UIView?) {
+        guard let view = attachedView else { return }
+        if let textView = view as? UITextView {
+            textView.inputView = value
+        } else if let textField = view as? UITextField {
+            textField.inputView = value
+        } else if view.responds(to: Selector(("setInputView:"))) {
+            view.perform(Selector(("setInputView:")), with: value)
+        }
+        if view.isFirstResponder {
+            view.reloadInputViews()
         }
     }
 

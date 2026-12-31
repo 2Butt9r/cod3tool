@@ -38,7 +38,7 @@ extension UITextView: KeyboardTextEditing {
             var line = 0
             var col = location
             for (i, len) in lines.enumerated() {
-                if location <= offsets[i] + len {
+                if location <= offsets[i] + len.count {
                     line = i
                     col = location - offsets[i]
                     break
@@ -62,7 +62,7 @@ struct TextInputView: UIViewRepresentable {
     @Binding var text: String
     @Binding var cursorPosition: Int
     @Binding var textView: UITextView?
-    let mode: KeyboardMode = .editor
+    var mode: KeyboardMode = .editor
 
     func makeUIView(context: Context) -> UITextView {
         let tv = UITextView()

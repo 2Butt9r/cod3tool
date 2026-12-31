@@ -270,14 +270,14 @@ public struct KeyboardView: View {
         VStack(spacing: m.gap) {
             // Row 1: Q W E R T Y U I O P
             HStack(spacing: m.gap) {
-                ForEach("QWERTYUIOP", id: \.self) { ch in
+                ForEach(Array("QWERTYUIOP").map(String.init), id: \.self) { ch in
                     letterKey(ch, m)
                 }
             }
             // Row 2: A S D F G H J K L (indented, centered under row 1)
             HStack(spacing: m.gap) {
                 Spacer().frame(width: m.row2Indent)
-                ForEach("ASDFGHJKL", id: \.self) { ch in
+                ForEach(Array("ASDFGHJKL").map(String.init), id: \.self) { ch in
                     letterKey(ch, m)
                 }
                 Spacer().frame(width: m.row2Indent)
@@ -285,7 +285,7 @@ public struct KeyboardView: View {
             // Row 3: Shift, Z X C V B N M, Delete
             HStack(spacing: m.gap) {
                 shiftKey(m)
-                ForEach("ZXCVBNM", id: \.self) { ch in
+                ForEach(Array("ZXCVBNM").map(String.init), id: \.self) { ch in
                     letterKey(ch, m)
                 }
                 deleteKey(m)
@@ -300,7 +300,7 @@ public struct KeyboardView: View {
         return VStack(spacing: m.gap) {
             // Row 1: 1 2 3 4 5 6 7 8 9 0 (full width)
             HStack(spacing: m.gap) {
-                ForEach("1234567890", id: \.self) { ch in
+                ForEach(Array("1234567890").map(String.init), id: \.self) { ch in
                     symbolKey(ch, m)
                 }
             }

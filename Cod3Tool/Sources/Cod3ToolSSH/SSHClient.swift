@@ -257,11 +257,12 @@ public final class SSHClient: @unchecked Sendable {
     /// Run all queued channel work on the calling thread, then push any
     /// outbound bytes to the transport.
     private func pump() {
-        for _ in 0..<8 {
-            let ran = self.executor.pump()
-            self.channel?.embeddedEventLoop.run()
-            self.drainOutbound()
-            if !ran { break }
+        self.executor.queue { [weak self] in
+            guard let self else { return }
+            for _ in 0..<8 {
+                self.channel?.embeddedEventLoop.run()
+                self.drainOutbound()
+            }
         }
     }
 
@@ -604,26 +605,34 @@ private final class ExecCaptureHandler: ChannelInboundHandler {
 /// thread and the async caller share one `EmbeddedChannel` (which is not
 /// thread-safe) without data races.
 private final class SerialExecutor: @unchecked Sendable {
-    private let lock = NSLock()
+    private let condition = NSCondition()
     private var queue: [() -> Void] = []
+    private var started = false
 
     func queue(_ closure: @escaping () -> Void) {
-        self.lock.lock()
+        self.condition.lock()
         self.queue.append(closure)
-        self.lock.unlock()
+        if !self.started {
+            self.started = true
+            let thread = Thread { [weak self] in self?.loop() }
+            thread.name = "Cod3ToolSSH.channel"
+            thread.start()
+        }
+        self.condition.signal()
+        self.condition.unlock()
     }
 
-    /// Run every queued closure, in order, on the calling thread.
-    @discardableResult
-    func pump() -> Bool {
+    /// The dedicated channel thread: every queued closure runs here, in
+    /// order, so the EmbeddedChannel and its EmbeddedEventLoop are only
+    /// ever touched from this one thread.
+    private func loop() {
         while true {
-            self.lock.lock()
-            guard !self.queue.isEmpty else {
-                self.lock.unlock()
-                return false
+            self.condition.lock()
+            while self.queue.isEmpty {
+                self.condition.wait()
             }
             let closure = self.queue.removeFirst()
-            self.lock.unlock()
+            self.condition.unlock()
             closure()
         }
     }
@@ -639,7 +648,6 @@ private final class SerialExecutor: @unchecked Sendable {
                     continuation.resume(throwing: error)
                 }
             }
-            _ = self.pump()
         }
     }
 }

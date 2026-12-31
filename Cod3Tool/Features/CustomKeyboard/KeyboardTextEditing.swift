@@ -53,7 +53,7 @@ struct KeyboardEditPlanner {
         var line = 0
         var col = clamped
         for (i, len) in lines.enumerated() {
-            if clamped <= offsets[i] + len {
+            if clamped <= offsets[i] + len.count {
                 line = i
                 col = clamped - offsets[i]
                 break

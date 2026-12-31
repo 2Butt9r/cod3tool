@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import GameController
 
 /// Tracks whether a hardware (external) keyboard is currently connected.
 ///
@@ -18,11 +19,11 @@ public final class HardwareKeyboardMonitor: ObservableObject {
         refresh()
         let nc = NotificationCenter.default
         observers.append(nc.addObserver(
-            forName: UIApplication.keyboardWillConnectNotification,
+            forName: .GCKeyboardDidConnect,
             object: nil, queue: .main
         ) { [weak self] _ in self?.refresh() })
         observers.append(nc.addObserver(
-            forName: UIApplication.keyboardWillDisconnectNotification,
+            forName: .GCKeyboardDidDisconnect,
             object: nil, queue: .main
         ) { [weak self] _ in self?.refresh() })
     }
@@ -32,10 +33,7 @@ public final class HardwareKeyboardMonitor: ObservableObject {
     }
 
     private func refresh() {
-        let connected = UIApplication.shared
-            .connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .contains { $0.hasKeyboard }
+        let connected = GCKeyboard.coalesced != nil
         if connected != isHardwareKeyboardConnected {
             isHardwareKeyboardConnected = connected
         }
