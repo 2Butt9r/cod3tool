@@ -255,14 +255,17 @@ public final class SSHClient: @unchecked Sendable {
     func feed(_ data: Data) {
         FileHandle.standardOutput.write(Data("[ssh] feed \(data.count) bytes\n".utf8))
         self.executor.queue {
-            guard let channel = self.channel, channel.isActive else { return }
+            guard let channel = self.channel, channel.isActive else {
+                FileHandle.standardOutput.write(Data("[ssh] feed dropped: channel=\(self.channel != nil) active=\(self.channel?.isActive ?? false)\n".utf8))
+                return
+            }
             var buffer = channel.allocator.buffer(capacity: data.count)
             buffer.writeBytes(data)
             do {
                 try channel.writeInbound(buffer)
                 channel.pipeline.fireChannelReadComplete()
             } catch {
-                // Channel already closed; drop the chunk.
+                FileHandle.standardOutput.write(Data("[ssh] writeInbound threw \(error)\n".utf8))
             }
         }
         self.pump()
@@ -446,7 +449,6 @@ private final class PipelineObserver: ChannelInboundHandler {
     }
 
     func channelReadComplete(context: ChannelHandlerContext) {
-        FileHandle.standardOutput.write(Data("[ssh] observer readComplete\n".utf8))
         context.fireChannelReadComplete()
     }
 
