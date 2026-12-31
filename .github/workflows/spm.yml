@@ -31,7 +31,7 @@ jobs:
         working-directory: Cod3Tool
         run: |
           swift build --build-tests
-          timeout 180 swift test --skip-build
+          timeout 180 script -qec "swift test --skip-build" /dev/null
 
   spike1-ssh:
     runs-on: ubuntu-24.04

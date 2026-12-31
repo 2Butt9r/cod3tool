@@ -247,6 +247,7 @@ public final class SSHClient: @unchecked Sendable {
     /// Feed one inbound chunk into the channel. Called from the transport's
     /// read thread (possibly re-entrantly); serialized through the executor.
     func feed(_ data: Data) {
+        FileHandle.standardError.write(Data("[ssh] feed \(data.count) bytes\n".utf8))
         self.executor.queue {
             guard let channel = self.channel, channel.isActive else { return }
             var buffer = channel.allocator.buffer(capacity: data.count)
@@ -280,6 +281,7 @@ public final class SSHClient: @unchecked Sendable {
         while let buffer = try? channel.readOutbound(as: ByteBuffer.self) {
             guard buffer.readableBytes > 0 else { continue }
             let bytes = Data(buffer.getBytes(at: buffer.readerIndex, length: buffer.readableBytes) ?? [])
+            FileHandle.standardError.write(Data("[ssh] drain \(bytes.count) bytes\n".utf8))
             let previous = self.sendChain
             self.sendChain = Task { [transport] in
                 _ = await previous?.value
@@ -540,6 +542,7 @@ private final class ExecCaptureHandler: ChannelInboundHandler {
     }
 
     func channelActive(context: ChannelHandlerContext) {
+        FileHandle.standardError.write(Data("[ssh] exec channel active\n".utf8))
         self.lock.lock()
         let send = !self.commandSent
         if send { self.commandSent = true }
@@ -553,6 +556,7 @@ private final class ExecCaptureHandler: ChannelInboundHandler {
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         let channelData = self.unwrapInboundIn(data)
+        FileHandle.standardError.write(Data("[ssh] exec channel read\n".utf8))
         guard case .byteBuffer(let bytes) = channelData.data else {
             context.fireChannelRead(data)
             return
