@@ -139,7 +139,7 @@ public struct RegexHighlighter: SyntaxTokenizer {
         case .html:
             return [
                 rx(#"<!--[\s\S]*?-->"#, .comment),
-                rx(#"</?[a-zA-Z][^>]*>"#, .tag),
+                rx(#"</?[a-zA-Z][a-zA-Z0-9-]*|/?>"#, .tag),
                 rx(#"[a-zA-Z-][a-zA-Z0-9-]*(?==)"#, .attribute),
                 rx(#""[^"]*"|'[^']*'"#, .string),
             ]
@@ -248,7 +248,7 @@ public final class HighlightEngine: @unchecked Sendable {
                 semaphore.signal()
             }
             _ = semaphore.wait(timeout: .now() + 10)
-            lock.withLock { return result }
+            return lock.withLock { result }
         }
         let local = tokenizers[language]?.tokenize(segment.text) ?? []
         return local.map { HighlightSpan(range: NSRange(location: $0.range.location + base, length: $0.range.length), kind: $0.kind) }

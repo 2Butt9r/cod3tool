@@ -130,6 +130,7 @@ public final class SSHChannelProviderAdapter: SSHChannelProvider, @unchecked Sen
                     inboundChildChannelInitializer: nil
                 )
                 try channel.pipeline.syncOperations.addHandler(ssh)
+                channel.pipeline.fireChannelActive()
             } catch {
                 try? channel.finish()
                 throw error

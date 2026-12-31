@@ -116,7 +116,7 @@ final class HighlightEngineTests: XCTestCase {
         XCTAssertEqual(spans.count, 1)
         // Remote span (0...3 within segment) shifted to document coordinates.
         XCTAssertEqual(spans.first?.range.location, 4) // after "aaa\n"
-        XCTAssertEqual(remote.lastSegment, "bbb")
+        XCTAssertEqual(remote.lastSegment, "bbb\n")
     }
 
     // MARK: tree-sitter

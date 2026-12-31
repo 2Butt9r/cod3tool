@@ -175,6 +175,7 @@ public final class TerminalSession: @unchecked Sendable {
                     inboundChildChannelInitializer: nil
                 )
                 try channel.pipeline.syncOperations.addHandler(ssh)
+                channel.pipeline.fireChannelActive()
             } catch {
                 try? channel.finish()
                 throw error
