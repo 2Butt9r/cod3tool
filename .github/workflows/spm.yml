@@ -29,7 +29,9 @@ jobs:
         run: swift build
       - name: Test
         working-directory: Cod3Tool
-        run: timeout 300 swift test
+        run: |
+          swift build --build-tests
+          timeout 180 swift test --skip-build
 
   spike1-ssh:
     runs-on: ubuntu-24.04

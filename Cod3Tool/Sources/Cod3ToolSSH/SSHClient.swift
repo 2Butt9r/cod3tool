@@ -211,7 +211,14 @@ public final class SSHClient: @unchecked Sendable {
         }
         self.pump()
         do {
-            return try await future.get()
+            return try await withCheckedThrowingContinuation { continuation in
+                self.executor.queue {
+                    future.assumeIsolatedUnsafeUnchecked().whenComplete { result in
+                        continuation.resume(with: result)
+                    }
+                }
+                self.pump()
+            }
         } catch {
             // Surface the underlying handshake/auth error if the channel
             // open failed because the connection died.

@@ -16,7 +16,7 @@ import Cod3ToolCore
 struct PairedHostStore {
     /// One persisted pairing: the host record plus its relay token.
     struct Entry: Codable, Equatable {
-        let host: Host
+        var host: Host
         let token: String
     }
 

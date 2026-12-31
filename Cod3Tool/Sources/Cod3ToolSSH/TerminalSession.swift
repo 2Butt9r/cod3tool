@@ -234,7 +234,14 @@ public final class TerminalSession: @unchecked Sendable {
         self.pump()
 
         do {
-            try await readyFuture.get()
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                self.executor.queue {
+                    readyFuture.assumeIsolatedUnsafeUnchecked().whenComplete { result in
+                        continuation.resume(with: result)
+                    }
+                }
+                self.pump()
+            }
         } catch {
             self.stateLock.lock()
             let connectionError = self.firstError

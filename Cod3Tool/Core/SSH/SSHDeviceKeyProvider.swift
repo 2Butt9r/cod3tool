@@ -67,26 +67,38 @@ public struct LocalDeviceKeyProvider: SSHDeviceKeyProviding {
         }
         let private32 = rawPrivateKey
         let public32 = Data(
-            Curve25519.Signing.PrivateKey(rawRepresentation: private32)
+            try Curve25519.Signing.PrivateKey(rawRepresentation: private32)
                 .publicKey.rawRepresentation
         )
         let checkint = Data([UInt8](repeating: 0xA5, count: 4))
-        var body = Data()
-        body.append(checkint)
-        body.append(checkint)
-        body.append(contentsOf: [0x6f, 0x70, 0x65, 0x6e, 0x73, 0x73, 0x68, 0x2d,
-                                 0x6b, 0x65, 0x79, 0x2d, 0x76, 0x31, 0x00])
-        body.appendSSHString("ssh-ed25519")
-        body.appendSSHString(public32)
-        body.appendSSHString(private32 + public32)
-        body.appendSSHString("cod3tool@iphone")
-        body.append(checkint)
-        body.append(checkint)
+        // Private section: checkint x2, keytype, pubkey, secret||pubkey,
+        // comment, padding to a multiple of 8.
+        var priv = Data()
+        priv.append(checkint)
+        priv.append(checkint)
+        priv.appendSSHString("ssh-ed25519")
+        priv.appendSSHString(public32)
+        priv.appendSSHString(private32 + public32)
+        priv.appendSSHString("cod3tool@iphone")
         var pad = 1
-        while body.count % 8 != 0 {
-            body.append(UInt8(pad & 0xFF))
+        while priv.count % 8 != 0 {
+            priv.append(UInt8(pad & 0xFF))
             pad += 1
         }
+        // Outer openssh-key-v1: magic, ciphername, kdfname, kdfoptions,
+        // nkeys, public key blob, private section.
+        var pubBlob = Data()
+        pubBlob.appendSSHString("ssh-ed25519")
+        pubBlob.appendSSHString(public32)
+        var body = Data()
+        body.append(contentsOf: [0x6f, 0x70, 0x65, 0x6e, 0x73, 0x73, 0x68, 0x2d,
+                                 0x6b, 0x65, 0x79, 0x2d, 0x76, 0x31, 0x00])
+        body.appendSSHString("none")
+        body.appendSSHString("none")
+        body.appendSSHString(Data())
+        body.append(contentsOf: [0, 0, 0, 1])
+        body.appendSSHString(pubBlob)
+        body.appendSSHString(priv)
         let b64 = body.base64EncodedString()
         var lines = ["-----BEGIN OPENSSH PRIVATE KEY-----"]
         var index = b64.startIndex
