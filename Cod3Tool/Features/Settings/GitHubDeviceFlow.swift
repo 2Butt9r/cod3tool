@@ -34,8 +34,7 @@ final class GitHubDeviceFlow: ObservableObject {
     }
 
     private static func loadString(_ account: String, keychain: KeychainStore) -> String? {
-        guard let data = try? keychain.read(service: service, account: account),
-              let data else { return nil }
+        guard let data = try? keychain.read(service: service, account: account) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
