@@ -179,6 +179,7 @@ final class SessionMainWindowModel: ObservableObject {
 struct SessionMainWindow: View {
     @ObservedObject var model: SessionMainWindowModel
     @ObservedObject var editorStore: EditorStore
+    @ObservedObject var previewStore: PreviewStore
     let filePicker: WindowFilePickerModel
     let folderName: String
     var onOpenDrawer: () -> Void
@@ -404,23 +405,8 @@ struct SessionMainWindow: View {
         if tab.mode == .editor {
             EditorTabContent(store: editorStore, tab: tab, model: model)
         } else {
-            VStack(spacing: 10) {
-                Image(systemName: tabIcon(tab.mode))
-                    .font(.largeTitle)
-                    .foregroundStyle(.secondary)
-                Text(tab.mode == .editor ? "編輯器" : "預覽")
-                    .font(.headline)
-                Text(tab.name)
-                    .font(.subheadline)
-                Text(tab.path)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding()
+            // 預覽分頁（Phase 6）：Markdown/HTML/圖片/唯讀文字。
+            PreviewTabContent(store: previewStore, tab: tab)
         }
         }
     }

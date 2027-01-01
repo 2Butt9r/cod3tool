@@ -42,8 +42,8 @@ struct SessionScreen: View {
                     FolderPickerScreen(vm: picker, hostName: host.name)
                 }
             case .ready(let root):
-                if let tree = vm.fileTree, let main = vm.mainWindow, let picker = vm.filePicker, let store = vm.editorStore {
-                    sessionReadyView(root: root, tree: tree, main: main, picker: picker, store: store)
+                if let tree = vm.fileTree, let main = vm.mainWindow, let picker = vm.filePicker, let store = vm.editorStore, let preview = vm.previewStore {
+                    sessionReadyView(root: root, tree: tree, main: main, picker: picker, store: store, preview: preview)
                 } else {
                     ProgressView()
                 }
@@ -95,13 +95,14 @@ struct SessionScreen: View {
 
     // MARK: - Connected session
 
-    private func sessionReadyView(root: String, tree: FileTreeViewModel, main: SessionMainWindowModel, picker: WindowFilePickerModel, store: EditorStore) -> some View {
+    private func sessionReadyView(root: String, tree: FileTreeViewModel, main: SessionMainWindowModel, picker: WindowFilePickerModel, store: EditorStore, preview: PreviewStore) -> some View {
         GeometryReader { geo in
             let drawerWidth = min(320, geo.size.width * 0.85)
             ZStack(alignment: .leading) {
                 SessionMainWindow(
                     model: main,
                     editorStore: store,
+                    previewStore: preview,
                     filePicker: picker,
                     folderName: Self.displayName(for: root),
                     onOpenDrawer: { vm.openDrawer() },
@@ -209,6 +210,8 @@ final class SessionViewModel: ObservableObject {
     @Published private(set) var filePicker: WindowFilePickerModel?
     /// 編輯器分頁 store：開檔載入、儲存、衝突偵測都走它（SaveCoordinator 由 enterWorkspace 接上）。
     @Published private(set) var editorStore: EditorStore?
+    /// 預覽分頁 store（Phase 6）：Markdown/HTML/圖片預覽與 300 ms 即時更新。
+    @Published private(set) var previewStore: PreviewStore?
     @Published var drawerOpen = false
     @Published var showAsk = false
     @Published var showSettings = false
@@ -285,17 +288,21 @@ final class SessionViewModel: ObservableObject {
         let tree = FileTreeViewModel(engine: sftp, root: root)
         let main = SessionMainWindowModel()
         let store = EditorStore(sftp: sftp)
+        let preview = PreviewStore(sftp: sftp)
+        preview.editorStore = store
+        preview.bindEditorUpdates()
         main.saveHandler = { [weak main] tab in
             try await store.save(tabID: tab.id)
             main?.setDirty(tab.id, isDirty: false)
         }
-        main.onCloseTab = { store.discard(tabID: $0) }
+        main.onCloseTab = { store.discard(tabID: $0); preview.discard(tabID: $0) }
         main.sshService = service
         let picker = WindowFilePickerModel(engine: sftp, root: root)
         let search = SearchViewModel(service: service)
         self.fileTree = tree
         self.mainWindow = main
         self.editorStore = store
+        self.previewStore = preview
         self.filePicker = picker
         self.search = search
         self.phase = .ready(root)

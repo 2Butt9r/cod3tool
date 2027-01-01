@@ -12,6 +12,7 @@ struct SettingsScreen: View {
     @State private var chunkSizeKBText: String = ""
     @State private var editorSavedMessage: String?
     @State private var terminalFontPercent: Int = TerminalFontSettings.defaultPercent
+    @State private var allowExternalResources: Bool = PreviewSettingsStore.loadAllowExternalResources()
 
     var body: some View {
         NavigationStack {
@@ -71,10 +72,14 @@ struct SettingsScreen: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    Toggle("預覽外部資源（CSS／圖片／JS）", isOn: $allowExternalResources)
+                        .onChange(of: allowExternalResources) { _, newValue in
+                            PreviewSettingsStore.saveAllowExternalResources(newValue)
+                        }
                 } header: {
                     Text("預覽")
                 } footer: {
-                    Text("超過上限的檔案會先警告、預設以唯讀預覽打開；可選擇分段編輯模式。預設上限 1 MB（1024 KB），一段 256 KB。")
+                    Text("超過上限的檔案會先警告、預設以唯讀預覽打開；可選擇分段編輯模式。預設上限 1 MB（1024 KB），一段 256 KB。預覽外部資源預設關閉，HTML/Markdown 預覽會阻擋外部 CSS、圖片、JS 等資源；打開後全部允許，但沙箱隔離維持，網頁 JS 仍無法存取 App 資料。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -98,6 +103,7 @@ struct SettingsScreen: View {
                 fileSizeLimitKBText = String(s.fileSizeLimitKB)
                 chunkSizeKBText = String(s.chunkSizeKB)
                 terminalFontPercent = TerminalFontSettings.loadPercent()
+                allowExternalResources = PreviewSettingsStore.loadAllowExternalResources()
             }
         }
     }
