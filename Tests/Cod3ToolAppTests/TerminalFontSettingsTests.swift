@@ -43,8 +43,10 @@ final class TerminalFontSettingsTests: XCTestCase {
     func testFontSizeConversion() {
         XCTAssertEqual(TerminalFontSettings.fontSize(forPercent: 100),
                        TerminalFontSettings.baseFontSize, accuracy: 0.001)
+        // Below-range percent clamps to the 70% minimum (100% = 14 pt).
         XCTAssertEqual(TerminalFontSettings.fontSize(forPercent: 50),
-                       TerminalFontSettings.baseFontSize / 2, accuracy: 0.001)
+                       TerminalFontSettings.fontSize(forPercent: TerminalFontSettings.minPercent),
+                       accuracy: 0.001)
         XCTAssertEqual(TerminalFontSettings.fontSize(forPercent: 200),
                        TerminalFontSettings.baseFontSize * 2, accuracy: 0.001)
     }

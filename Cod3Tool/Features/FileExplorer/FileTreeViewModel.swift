@@ -44,6 +44,7 @@ final class FileTreeViewModel: ObservableObject {
 
     /// Load the root folder's contents.
     func loadRoot() {
+        isRootLoading = true
         Task { await load(path: root, isRoot: true) }
     }
 

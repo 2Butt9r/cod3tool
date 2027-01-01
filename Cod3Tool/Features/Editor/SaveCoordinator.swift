@@ -54,8 +54,13 @@ public final class SaveCoordinator: Sendable {
             targetPath = Self.siblingPath(of: tab.path, name: name)
         case .none:
             // Conflict check happens only here, only at save time.
-            let attrs = try await sftp.stat(tab.path)
-            if Self.remoteChanged(attrs: attrs,
+            let attrs: SFTPAttributes?
+            do {
+                attrs = try await sftp.stat(tab.path)
+            } catch let error as SFTPStatusError where error.code == .noSuchFile {
+                attrs = nil // remote deleted / new file: nothing to conflict with
+            }
+            if let attrs, Self.remoteChanged(attrs: attrs,
                                   knownMTime: tab.lastKnownRemoteMTime,
                                   knownSize: tab.lastKnownRemoteSize) {
                 throw SaveError.conflict

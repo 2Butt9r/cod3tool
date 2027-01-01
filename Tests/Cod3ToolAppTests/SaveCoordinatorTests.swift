@@ -170,7 +170,11 @@ final class SaveCoordinatorTests: XCTestCase {
         attrs.size = 10
         let known = Date(timeIntervalSince1970: 1000)
         XCTAssertTrue(SaveCoordinator.remoteChanged(attrs: attrs, knownMTime: known, knownSize: 10))
-        XCTAssertFalse(SaveCoordinator.remoteChanged(attrs: attrs, knownMTime: known, knownSize: 5))
+        // Same mtime and same size as baseline = unchanged.
+        var same = SFTPAttributes()
+        same.mtime = 1000
+        same.size = 5
+        XCTAssertFalse(SaveCoordinator.remoteChanged(attrs: same, knownMTime: known, knownSize: 5))
         // Unknown baseline = nothing to compare = no conflict.
         XCTAssertFalse(SaveCoordinator.remoteChanged(attrs: attrs, knownMTime: nil, knownSize: nil))
     }

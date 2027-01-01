@@ -126,6 +126,17 @@ final class PairingServiceTests: XCTestCase {
         let account = "test.\(UUID().uuidString)"
         let payload = Data([0xDE, 0xAD, 0xBE, 0xEF])
 
+        do {
+            _ = try store.read(service: serviceId, account: account)
+        } catch {
+            // Unsigned simulator builds have no keychain entitlement
+            // (errSecMissingEntitlement -34018); the real-Keychain path is
+            // covered on device. Skip instead of failing CI.
+            if String(describing: error).contains("-34018") {
+                throw XCTSkip("keychain entitlement unavailable in unsigned simulator build")
+            }
+            throw error
+        }
         XCTAssertNil(try store.read(service: serviceId, account: account))
         try store.save(data: payload, service: serviceId, account: account)
         XCTAssertEqual(try store.read(service: serviceId, account: account), payload)
