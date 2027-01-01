@@ -489,37 +489,6 @@ public final class TerminalSession: @unchecked Sendable {
     }
 }
 
-// MARK: - Pipeline observer
-
-/// Placed before `NIOSSHHandler`. Captures fatal errors and channel close
-/// so `connect()` can surface the underlying handshake/auth failure.
-private final class TerminalPipelineObserver: ChannelInboundHandler {
-    typealias InboundIn = ByteBuffer
-    typealias InboundOut = ByteBuffer
-
-    private let session: TerminalSession
-
-    init(_ session: TerminalSession) {
-        self.session = session
-    }
-
-    func channelInactive(context: ChannelHandlerContext) {
-        self.session.stateLock.lock()
-        if self.session.firstError == nil {
-            self.session.firstError = TerminalSession.SessionError.notConnected
-        }
-        self.session.stateLock.unlock()
-        context.fireChannelInactive()
-    }
-
-    func errorCaught(context: ChannelHandlerContext, error: Error) {
-        self.session.stateLock.lock()
-        if self.session.firstError == nil { self.session.firstError = error }
-        self.session.stateLock.unlock()
-        context.fireErrorCaught(error)
-    }
-}
-
 // MARK: - Shell channel handler
 
 /// Handler attached to the session child channel. Sends the interactive

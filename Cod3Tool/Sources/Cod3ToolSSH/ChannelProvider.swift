@@ -511,37 +511,6 @@ private final class OpenChannel: @unchecked Sendable {
     }
 }
 
-// MARK: - Pipeline observer
-
-/// Placed before `NIOSSHHandler`. Captures fatal errors and channel close
-/// so `openChannel` can surface the underlying handshake/auth failure.
-private final class AdapterPipelineObserver: ChannelInboundHandler {
-    typealias InboundIn = ByteBuffer
-    typealias InboundOut = ByteBuffer
-
-    private let adapter: SSHChannelProviderAdapter
-
-    init(_ adapter: SSHChannelProviderAdapter) {
-        self.adapter = adapter
-    }
-
-    func channelInactive(context: ChannelHandlerContext) {
-        self.adapter.stateLock.lock()
-        if self.adapter.firstError == nil {
-            self.adapter.firstError = SSHChannelProviderAdapter.AdapterError.notConnected
-        }
-        self.adapter.stateLock.unlock()
-        context.fireChannelInactive()
-    }
-
-    func errorCaught(context: ChannelHandlerContext, error: Error) {
-        self.adapter.stateLock.lock()
-        if self.adapter.firstError == nil { self.adapter.firstError = error }
-        self.adapter.stateLock.unlock()
-        context.fireErrorCaught(error)
-    }
-}
-
 // MARK: - Subsystem channel handler
 
 /// Handler attached to a session child channel. Sends the subsystem request
