@@ -268,11 +268,14 @@ struct FileTreeDrawer: View {
                 Spacer(minLength: 0)
             }
             .padding(.leading, CGFloat(depth) * 16)
+            .frame(minHeight: 44)
             .padding(.vertical, 6)
             .padding(.horizontal, 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(file.isDirectory ? "資料夾 \(file.name)" : file.name)
+        .accessibilityHint(file.isDirectory ? "點兩下展開或收合，長按更多操作" : "點兩下開啟，長按更多操作")
         // Long-press a row for file operations (no small buttons next to rows).
         .contextMenu {
             if file.isDirectory {
@@ -294,6 +297,8 @@ struct FileTreeDrawer: View {
             } label: {
                 Image(systemName: "gearshape")
                     .font(.body)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("設定")
             Text(hostName)

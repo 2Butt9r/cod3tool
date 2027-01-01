@@ -27,6 +27,7 @@ struct ImagePreviewView: View {
                         .padding(10)
                         .background(.thinMaterial, in: Circle())
                 }
+                .frame(minWidth: 44, minHeight: 44)
                 .accessibilityLabel("全螢幕放大")
                 .padding(16)
             } else {
@@ -84,6 +85,7 @@ struct FullscreenImageView: View {
                     Image(systemName: "minus.magnifyingglass")
                         .font(.title3)
                 }
+                .frame(minWidth: 44, minHeight: 44)
                 .accessibilityLabel("縮小")
                 Button {
                     zoomCommand = .zoomIn(UUID())
@@ -91,6 +93,7 @@ struct FullscreenImageView: View {
                     Image(systemName: "plus.magnifyingglass")
                         .font(.title3)
                 }
+                .frame(minWidth: 44, minHeight: 44)
                 .accessibilityLabel("放大")
                 Spacer()
                 Button {

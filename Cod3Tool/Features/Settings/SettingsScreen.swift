@@ -6,6 +6,10 @@ import SwiftUI
 import Cod3ToolCore
 
 struct SettingsScreen: View {
+    /// Server-confirmed unbind (same path as the host list swipe action).
+    /// Returns true when the request was sent; nil falls back to removing
+    /// the local pairing only (e.g. opened from inside a session).
+    var onUnbind: ((Host) -> Bool)? = nil
     @State private var theme: AppTheme = AppearanceSettingsStore.load()
     @State private var fileSizeLimitKBText: String = ""
     @State private var chunkSizeKBText: String = ""
@@ -17,6 +21,7 @@ struct SettingsScreen: View {
     @StateObject private var github = GitHubDeviceFlow()
     @State private var pairedHosts: [Host] = PairedHostStore().load()
     @State private var unbindTarget: Host?
+    @State private var unbindMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -77,7 +82,8 @@ struct SettingsScreen: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Section("連線與帳號") {
+                Section {
+
                     githubRow
                     if pairedHosts.isEmpty {
                         Text("還沒有已配對電腦")
@@ -95,6 +101,17 @@ struct SettingsScreen: View {
                             }
                         }
                     }
+                    if let unbindMessage {
+                        Text(unbindMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                } header: {
+                    Text("連線與帳號")
+                } footer: {
+                    Text("解除綁定會通知伺服器，解除後這台電腦立刻不能再連線。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 Section("進階") {
                     NavigationLink {
@@ -128,8 +145,19 @@ struct SettingsScreen: View {
             ) {
                 Button("解除綁定", role: .destructive) {
                     if let host = unbindTarget {
-                        PairedHostStore().remove(id: host.id)
-                        pairedHosts = PairedHostStore().load()
+                        if let onUnbind {
+                            // Same as host list: server ack removes it for
+                            // good; offline keeps the row and says why.
+                            if onUnbind(host) {
+                                pairedHosts.removeAll { $0.id == host.id }
+                                unbindMessage = nil
+                            } else {
+                                unbindMessage = "目前離線，無法解除綁定，請連上伺服器後再試。"
+                            }
+                        } else {
+                            PairedHostStore().remove(id: host.id)
+                            pairedHosts = PairedHostStore().load()
+                        }
                         unbindTarget = nil
                     }
                 }
@@ -200,6 +228,7 @@ struct SettingsScreen: View {
                 Image(systemName: "minus.circle.fill")
             }
             .disabled(percent.wrappedValue <= min)
+            .frame(minWidth: 44, minHeight: 44)
             .accessibilityLabel("\(title)變小")
             Text("\(percent.wrappedValue)%")
                 .monospacedDigit()
@@ -211,6 +240,7 @@ struct SettingsScreen: View {
                 Image(systemName: "plus.circle.fill")
             }
             .disabled(percent.wrappedValue >= max)
+            .frame(minWidth: 44, minHeight: 44)
             .accessibilityLabel("\(title)變大")
         }
     }

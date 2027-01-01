@@ -44,14 +44,16 @@ struct HostsScreen: View {
         .sheet(isPresented: $showPairing, onDismiss: { vm.reload() }) {
             PairingScreen()
         }
-        .sheet(isPresented: $showSettings) {
-            SettingsScreen()
+        .sheet(isPresented: $showSettings, onDismiss: { vm.reload() }) {
+            SettingsScreen(onUnbind: { vm.unbind($0) })
         }
         .navigationDestination(item: $vm.connectedHost) { host in
             if let relay = vm.relay {
-                SessionScreen(host: host, relay: relay) {
+                SessionScreen(host: host, relay: relay,
+                              initialFile: vm.pendingOpenFile?.hostId == host.id ? vm.pendingOpenFile : nil) {
                     vm.disconnectRelay(hostId: host.id)
                     vm.connectedHost = nil
+                    vm.pendingOpenFile = nil
                 }
             } else {
                 Text("連線已中斷")
@@ -142,7 +144,7 @@ struct HostsScreen: View {
                     ForEach(recentFiles.prefix(5)) { file in
                         Button {
                             if let host = vm.hosts.first(where: { $0.id == file.hostId }) {
-                                vm.connect(to: host)
+                                vm.connect(to: host, openFile: file)
                             }
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
@@ -152,7 +154,11 @@ struct HostsScreen: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
+                        .accessibilityLabel("重新開啟 \(file.name)")
+                        .accessibilityHint(file.path)
                     }
                 }
             }
@@ -277,6 +283,10 @@ private struct HostRow: View {
             }
         }
         .padding(.vertical, 4)
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(host.name)，\(subtitle)\(isConnected ? "，已連線" : "")")
+        .accessibilityHint("點兩下連線，左滑解除綁定")
     }
 
     private var subtitle: String {

@@ -56,9 +56,11 @@ public struct KeyboardToolbar: View {
 
                 buttonLabel(action)
             }
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(ToolbarButtonStyle(isDark: colorScheme == .dark))
+        .accessibilityLabel(action.accessibilityName)
     }
 
     @ViewBuilder
@@ -187,9 +189,11 @@ public struct EditorToolbar: View {
 
                 buttonLabel(action)
             }
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(ToolbarButtonStyle(isDark: colorScheme == .dark))
+        .accessibilityLabel(action.accessibilityName)
     }
 
     @ViewBuilder
@@ -313,9 +317,11 @@ public struct TerminalToolbar: View {
 
                 buttonLabel(action)
             }
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(ToolbarButtonStyle(isDark: colorScheme == .dark))
+        .accessibilityLabel(action.accessibilityName)
     }
 
     @ViewBuilder
@@ -394,19 +400,48 @@ public struct LandscapeKeyboardCluster: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 HStack(spacing: 4) {
                     ForEach(row, id: \.self) { action in
-                        Button {
-                            onAction(action)
-                        } label: {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(buttonBackground(action))
-                                    .frame(height: keyHeight)
-                                buttonLabel(action)
+                        if action == .more {
+                            // Editor 橫式功能區「...」溢出（照規格）：
+                            // 剪下 / 全選 / 縮排（+ 取消縮排，與直式一致）。
+                            Menu {
+                                Button { onAction(.cut) } label: {
+                                    Label("剪下", systemImage: "scissors")
+                                }
+                                Button { onAction(.selectAll) } label: {
+                                    Label("全選", systemImage: "text.badge.checkmark")
+                                }
+                                Button { onAction(.indent) } label: {
+                                    Label("縮排", systemImage: "indent")
+                                }
+                                Button { onAction(.outdent) } label: {
+                                    Label("取消縮排", systemImage: "outdent")
+                                }
+                            } label: {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(buttonBackground(action))
+                                        .frame(height: keyHeight)
+                                    buttonLabel(action)
+                                }
+                                .contentShape(Rectangle())
                             }
-                            .contentShape(Rectangle())
+                            .accessibilityLabel("更多動作")
+                            .accessibilityHint("剪下、全選、縮排、取消縮排")
+                        } else {
+                            Button {
+                                onAction(action)
+                            } label: {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(buttonBackground(action))
+                                        .frame(height: keyHeight)
+                                    buttonLabel(action)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(ToolbarButtonStyle(isDark: colorScheme == .dark))
+                            .accessibilityLabel(accessibilityName(action))
                         }
-                        .buttonStyle(ToolbarButtonStyle(isDark: colorScheme == .dark))
-                        .accessibilityLabel(accessibilityName(action))
                     }
                 }
             }
@@ -473,5 +508,34 @@ public struct LandscapeKeyboardCluster: View {
         return colorScheme == .dark
             ? Color(red: 0.22, green: 0.22, blue: 0.25)
             : Color(red: 0.90, green: 0.90, blue: 0.92)
+    }
+}
+
+// MARK: - Accessibility names (146 無障礙全面檢查)
+
+extension KeyboardToolbar.ToolbarAction {
+    var accessibilityName: String {
+        switch self {
+        case .copy: return "複製"
+        case .paste: return "貼上"
+        case .undo: return "復原"
+        case .redo: return "重做"
+        case .save: return "儲存"
+        case .cut: return "剪下"
+        case .selectAll: return "全選"
+        case .indent: return "縮排"
+        case .outdent: return "取消縮排"
+        case .tab: return "Tab"
+        case .arrowUp: return "上"
+        case .arrowDown: return "下"
+        case .arrowLeft: return "左"
+        case .arrowRight: return "右"
+        case .esc: return "Esc"
+        case .ctrlC: return "Ctrl+C"
+        case .ctrlD: return "Ctrl+D"
+        case .ctrl: return "Ctrl"
+        case .dismiss: return "收起鍵盤"
+        case .more: return "更多動作"
+        }
     }
 }

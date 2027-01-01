@@ -331,6 +331,8 @@ struct SessionMainWindow: View {
         HStack(spacing: 8) {
             Button(action: onOpenDrawer) {
                 Image(systemName: "sidebar.leading")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("檔案總管")
             if visibleTabs.isEmpty {
@@ -346,17 +348,26 @@ struct SessionMainWindow: View {
                 filePicker.loadCurrent()
             } label: {
                 Image(systemName: "plus")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("開新分頁")
             if windowIndex == 1 {
-            Button(action: onOpenSearch) {
-                Image(systemName: "magnifyingglass")
+            // 簡潔檢查（144）：每天用的留著（抽屜、開新分頁），
+            // 搜尋與斷開收進「...」，不要機長室式一排按鈕。
+            Menu {
+                Button(action: onOpenSearch) {
+                    Label("檔案搜尋", systemImage: "magnifyingglass")
+                }
+                Button(role: .destructive, action: onDisconnect) {
+                    Label("斷開連線", systemImage: "xmark.circle")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            .accessibilityLabel("檔案搜尋")
-            Button(action: onDisconnect) {
-                Image(systemName: "xmark.circle")
-            }
-            .accessibilityLabel("斷開連線")
+            .accessibilityLabel("更多動作")
             }
         }
         .padding(.horizontal, 8)
@@ -421,7 +432,7 @@ struct SessionMainWindow: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            .frame(minWidth: 28, minHeight: 28)
+            .frame(minWidth: 44, minHeight: 44)
             .accessibilityLabel("關閉分頁 \(tab.name)")
         }
         .padding(.horizontal, 8)

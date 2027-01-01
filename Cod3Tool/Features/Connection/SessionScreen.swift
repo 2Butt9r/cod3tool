@@ -18,11 +18,13 @@ struct SessionScreen: View {
 
     @StateObject private var vm: SessionViewModel
 
-    init(host: Host, relay: RelayClient, onDisconnect: @escaping () -> Void) {
+    init(host: Host, relay: RelayClient, initialFile: RecentFile? = nil,
+         onDisconnect: @escaping () -> Void) {
         self.host = host
         self.relay = relay
         self.onDisconnect = onDisconnect
-        _vm = StateObject(wrappedValue: SessionViewModel(hostId: host.id, hostName: host.name, relay: relay))
+        _vm = StateObject(wrappedValue: SessionViewModel(hostId: host.id, hostName: host.name,
+                                                         relay: relay, initialFile: initialFile))
     }
 
     var body: some View {
@@ -294,10 +296,16 @@ final class SessionViewModel: ObservableObject {
     private var service: SSHSessionService?
     private var started = false
 
-    init(hostId: String, hostName: String, relay: RelayClient) {
+    /// Recent file tapped on the host list: reopen it automatically
+    /// instead of stopping at the folder picker.
+    private let initialFile: RecentFile?
+
+    init(hostId: String, hostName: String, relay: RelayClient,
+         initialFile: RecentFile? = nil) {
         self.hostId = hostId
         self.hostName = hostName
         self.relay = relay
+        self.initialFile = initialFile
     }
 
     func start() {
@@ -327,6 +335,17 @@ final class SessionViewModel: ObservableObject {
                 guard let sftp = service.sftp else {
                     throw SSHSessionService.SSHSessionError.setup("SFTP 通道未開啟")
                 }
+                // 最近檔案點按：直接進該檔所在資料夾當工作根目錄並自動開檔，
+                // 不停在選資料夾畫面。開檔走一般 openFile（.md/.html 仍會問、
+                // 超過大小上限仍會警告）。
+                if let initialFile {
+                    let root = Self.parentPath(of: initialFile.path)
+                    enterWorkspace(root: root)
+                    openFile(RemoteFile(path: initialFile.path, name: initialFile.name,
+                                        isDirectory: false, size: nil, mtime: nil,
+                                        permissions: ""))
+                    return
+                }
                 let startPath = store.lastRoot(hostId: hostId) ?? "/"
                 let picker = FolderPickerViewModel(
                     engine: sftp,
@@ -345,6 +364,13 @@ final class SessionViewModel: ObservableObject {
                 self.phase = .failed(ConnectionErrors.relayFailed(error, computerName: hostName))
             }
         }
+    }
+
+    static func parentPath(of path: String) -> String {
+        guard let slash = path.lastIndex(of: "/"), slash != path.startIndex else {
+            return "/"
+        }
+        return String(path[..<slash])
     }
 
     /// Anchor the session on the chosen folder and open the ready screen.

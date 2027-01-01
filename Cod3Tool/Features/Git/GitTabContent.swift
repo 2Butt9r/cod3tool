@@ -171,6 +171,7 @@ struct GitTabContent: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
+                .frame(minWidth: 44, minHeight: 44)
                 .accessibilityLabel("重新整理 Git 狀態")
             }
         }
@@ -323,21 +324,26 @@ struct GitTabContent: View {
                 Label("Push", systemImage: "arrow.up.circle")
             }
             .disabled(model.isBusy)
-            Button {
-                model.fetch()
+            // 簡潔檢查（144）：Pull/Push 是每天用的，Fetch 收進「...」。
+            Menu {
+                Button {
+                    model.fetch()
+                } label: {
+                    Label("Fetch", systemImage: "arrow.triangle.2.circlepath")
+                }
             } label: {
-                Label("Fetch", systemImage: "arrow.triangle.2.circlepath")
+                Label("更多同步動作", systemImage: "ellipsis.circle")
             }
             .disabled(model.isBusy)
         }
     }
 
-    /// Actions needs GitHub login, whose method Butter has not decided
-    /// yet: show guidance, not an error (todo: 未登入狀態).
+    /// Actions needs GitHub login (device flow decided 2027-01-01,
+    /// Client ID pending): show guidance, not an error.
     private var actionsSection: some View {
         Section("GitHub Actions") {
             Label("尚未登入 GitHub", systemImage: "person.crop.circle.badge.questionmark")
-            Text("登入後可以在這裡看 workflow runs 狀態與 log、觸發與取消 run。登入方式還在決定中，決定後會在設定裡提供登入。")
+            Text("登入後可以在這裡看 workflow runs 狀態與 log、觸發與取消 run。登入方式已決定用裝置碼，在「設定」裡登入 GitHub。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }

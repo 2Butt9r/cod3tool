@@ -41,6 +41,8 @@ final class HostsViewModel: ObservableObject {
     /// The host whose relay channel is open — drives the push to the
     /// session screen (主畫面流程 1/2: 點電腦開始連線).
     @Published var connectedHost: Host?
+    /// Recent file to reopen automatically once its host session is ready.
+    @Published var pendingOpenFile: RecentFile?
     @Published private(set) var banner: String?
     /// 具體建議清單，跟著 banner 一起顯示（連線錯誤處理）。
     @Published private(set) var bannerSuggestions: [String]?
@@ -248,7 +250,8 @@ final class HostsViewModel: ObservableObject {
 
     /// Open the relay channel for a host straight away using its stored
     /// token. No pairing, no confirmation dialog.
-    func connect(to host: Host) {
+    func connect(to host: Host, openFile: RecentFile? = nil) {
+        pendingOpenFile = openFile
         RecentFilesStore.addHost(host.id)
         guard connectedHostId == nil, connectingHostId == nil else { return }
         guard let token = store.token(for: host.id) else {
@@ -377,10 +380,13 @@ final class HostsViewModel: ObservableObject {
 
     /// Unbind a computer. The host is removed the moment the server acks,
     /// and any open relay to it is closed — it can no longer be connected.
-    func unbind(_ host: Host) {
+    /// Returns true when the unbind request was sent (server ack then
+    /// removes the host); false when offline so callers can say why.
+    @discardableResult
+    func unbind(_ host: Host) -> Bool {
         guard let signaling else {
             banner = "目前離線，無法解除綁定"
-            return
+            return false
         }
         Task {
             do {
@@ -393,6 +399,7 @@ final class HostsViewModel: ObservableObject {
                 banner = "解除綁定失敗：\(error.localizedDescription)"
             }
         }
+        return true
     }
 
     /// Remove a host from the list and the store, closing its relay if open.

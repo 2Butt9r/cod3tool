@@ -195,8 +195,11 @@ struct WindowFilePicker: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(isFolder ? "資料夾 \(item.name)" : item.name)
     }
 }
 

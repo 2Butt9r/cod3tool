@@ -82,6 +82,12 @@ final class Phase8Tests: XCTestCase {
         XCTAssertEqual(RecentFilesStore.recentHostIds().first, "h1")
     }
 
+    func testRecentFileParentPath() {
+        XCTAssertEqual(SessionViewModel.parentPath(of: "/root/dir/a.txt"), "/root/dir")
+        XCTAssertEqual(SessionViewModel.parentPath(of: "/a.txt"), "/")
+        XCTAssertEqual(SessionViewModel.parentPath(of: "a.txt"), "/")
+    }
+
     func testGitHubDeviceFlowUnconfiguredIsGuidanceNotError() {
         // Client ID not yet provided by Butter: must not invent one.
         XCTAssertFalse(GitHubAuthConfig.isConfigured)
