@@ -57,8 +57,14 @@ jobs:
         run: |
           unzip -l Cod3Tool-unsigned.ipa | grep -E 'Payload/.*\.app/'
           unzip -l Cod3Tool-unsigned.ipa | grep 'Payload/.*\.app/Info.plist'
+          unzip -l Cod3Tool-unsigned.ipa | grep 'Payload/.*\.app/Assets.car'
+          APPDIR=$(unzip -Z1 Cod3Tool-unsigned.ipa | grep -oE '^Payload/[^/]+\.app' | sort -u)
+          test "$(echo "$APPDIR" | wc -l)" -eq 1
+          unzip -Z1 Cod3Tool-unsigned.ipa | grep -qx "$APPDIR/Cod3ToolApp"
+          ls -lh Cod3Tool-unsigned.ipa
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: Cod3Tool-unsigned
           path: Cod3Tool/Cod3Tool-unsigned.ipa
+          if-no-files-found: error

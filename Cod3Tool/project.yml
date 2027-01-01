@@ -80,6 +80,10 @@ targets:
         TARGETED_DEVICE_FAMILY: 1
         INFOPLIST_KEY_CFBundleDisplayName: Cod3Tool
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_UILaunchScreen_UIColorName: LaunchBackground
+        INFOPLIST_KEY_UILaunchScreen_UIImageName: LaunchIcon
+        INFOPLIST_KEY_UILaunchScreen_UIImageRespectsSafeAreaInsets: "YES"
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait | UIInterfaceOrientationLandscapeLeft | UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UIRequiresFullScreen: "NO"
         # Camera is used to scan the pairing QR code (todo: iPhone 配對流程 2/3).
@@ -94,6 +98,10 @@ targets:
       - ../Tests/Cod3ToolAppTests
     dependencies:
       - target: Cod3ToolApp
+      - package: Cod3Tool
+        product: Cod3ToolCore
+      - package: Cod3Tool
+        product: Cod3ToolSSH
       - package: swift-crypto
         product: Crypto
     settings:
