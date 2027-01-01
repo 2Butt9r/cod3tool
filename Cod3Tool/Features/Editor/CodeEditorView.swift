@@ -91,7 +91,7 @@ public struct CodeEditorView: UIViewRepresentable {
     public func updateUIView(_ uiView: EditorContainerView, context: Context) {
         if let tv = context.coordinator.textView {
             let size = EditorFontSettings.fontSize(forPercent: EditorFontSettings.loadPercent())
-            if tv.font?.pointSize != size {
+            if Double(tv.font?.pointSize ?? 0) != size {
                 tv.font = UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
                 context.coordinator.scheduleHighlight(tv)
             }
