@@ -39,6 +39,13 @@ namespace Cod3ToolAgent.App
                 string query = trimmed.Substring(SearchCommand.Length).Trim();
                 return new Cod3SearchCommand(query);
             }
+            if (trimmed.StartsWith(GitCommandService.CommandName, StringComparison.Ordinal))
+            {
+                // Phase 7 Git: base64url-encoded git args, run by
+                // GitCommandService with an argument list (no shell).
+                string encoded = trimmed.Substring(GitCommandService.CommandName.Length).Trim();
+                return new Cod3GitCommand(encoded);
+            }
             return _fallback.createCommand(channel, command);
         }
     }
@@ -119,6 +126,91 @@ namespace Cod3ToolAgent.App
                 _out.write(bytes, 0, bytes.Length);
             }
             public override void Flush() { _out.flush(); }
+        }
+    }
+
+    /// <summary>
+    /// MINA Command that runs the host git CLI via
+    /// <see cref="GitCommandService"/> on a background thread.
+    /// </summary>
+    internal class Cod3GitCommand : Command
+    {
+        private readonly string _encodedArgs;
+        private OutputStream? _output;
+        private OutputStream? _error;
+        private ExitCallback? _exitCallback;
+
+        public Cod3GitCommand(string encodedArgs)
+        {
+            _encodedArgs = encodedArgs;
+        }
+
+        public void setOutputStream(OutputStream output) { _output = output; }
+        public void setInputStream(InputStream input) { /* not used */ }
+        public void setErrorStream(OutputStream error) { _error = error; }
+        public void setExitCallback(ExitCallback exitCallback) { _exitCallback = exitCallback; }
+
+        public void start(ChannelSession channel, SshEnv env)
+        {
+            var worker = new Thread(() =>
+            {
+                int code = 1;
+                try
+                {
+                    if (_output is null || _error is null)
+                        throw new InvalidOperationException("no output stream");
+                    code = GitCommandService.Run(
+                        _encodedArgs,
+                        new OutputStreamAdapter(_output),
+                        new OutputStreamAdapter(_error));
+                }
+                catch (Exception)
+                {
+                    code = 1;
+                }
+                try { _exitCallback?.onExit(code); }
+                catch { /* channel already closed */ }
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        public void destroy(ChannelSession channel) { }
+
+        /// <summary>Adapts MINA's java.io.OutputStream to System.IO.Stream.</summary>
+        private sealed class OutputStreamAdapter : System.IO.Stream
+        {
+            private readonly OutputStream _out;
+            public OutputStreamAdapter(OutputStream output) { _out = output; }
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => throw new NotSupportedException();
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+            public override void Flush() { _out.flush(); }
+            public override int Read(byte[] buffer, int offset, int count)
+                => throw new NotSupportedException();
+            public override long Seek(long offset, System.IO.SeekOrigin origin)
+                => throw new NotSupportedException();
+            public override void SetLength(long value)
+                => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                if (offset == 0 && count == buffer.Length)
+                {
+                    _out.write(buffer, 0, count);
+                }
+                else
+                {
+                    var slice = new byte[count];
+                    Array.Copy(buffer, offset, slice, 0, count);
+                    _out.write(slice, 0, count);
+                }
+            }
         }
     }
 }

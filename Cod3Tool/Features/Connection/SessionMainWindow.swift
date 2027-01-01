@@ -53,6 +53,16 @@ final class SessionMainWindowModel: ObservableObject {
     func terminalSession(for tabID: String) -> RelayShellSession? {
         terminalSessions[tabID]
     }
+    /// One Git view model per Git tab (Phase 7), keyed by tab id so
+    /// selection/message state survives tab switches.
+    private var gitViewModels: [String: GitViewModel] = [:]
+    func gitViewModel(for tabID: String) -> GitViewModel? {
+        if let existing = gitViewModels[tabID] { return existing }
+        guard let sshService else { return nil }
+        let model = GitViewModel(service: GitService(service: sshService))
+        gitViewModels[tabID] = model
+        return model
+    }
     /// True while the in-window file picker (todo: 視窗內檔案總管) is showing
     /// in place of the tab content. Opening it does not change `activeID`,
     /// so exiting returns to the original tab.
@@ -102,6 +112,7 @@ final class SessionMainWindowModel: ObservableObject {
     }
 
     func close(_ id: String) {
+        gitViewModels.removeValue(forKey: id)
         if let session = terminalSessions.removeValue(forKey: id) {
             Task { await session.disconnect() }
         }
@@ -393,7 +404,11 @@ struct SessionMainWindow: View {
                     placeholder(icon: "terminal", title: "Terminal", note: "Terminal 分頁（待實作）")
                 }
             case .git:
-                placeholder(icon: "arrow.triangle.branch", title: "Git", note: "Git 分頁（待實作）")
+                if let gitModel = model.gitViewModel(for: tab.id) {
+                    GitTabContent(model: gitModel)
+                } else {
+                    placeholder(icon: "arrow.triangle.branch", title: "Git", note: "連線尚未就緒，無法使用 Git")
+                }
             default:
                 fileContent(tab)
             }

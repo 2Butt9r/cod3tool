@@ -39,6 +39,8 @@ internal static class Program
         Run("SshServerService exec channel runs git --version", TestSshServerExec);
         Run("SshServerService cod3search streams JSON results", TestSshServerSearch);
         Run("Search size cap: 1 MB searched, over 1 MB skipped", TestSizeLimitJudgment);
+        Run("cod3git arg decoding round-trips spaces and quotes", TestGitArgDecode);
+        Run("cod3git allowlist rejects dangerous git options", TestGitAllowlist);
 
         Console.WriteLine("--------------------------------------------------------");
         Console.WriteLine($"{_passed} passed, {_failures.Count} failed");
@@ -415,6 +417,39 @@ internal static class Program
             "a 1 KB file should be content-searched");
         Assert(!SearchService.IsTooLargeForContentSearch(1024 * 1024 - 1),
             "a file 1 byte under 1 MB should be content-searched");
+    }
+
+    private static string EncodeGitArg(string arg)
+    {
+        return Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(arg))
+            .Replace('+', '-').Replace('/', '_').TrimEnd('=');
+    }
+
+    private static void TestGitArgDecode()
+    {
+        string encoded = string.Join(" ",
+            EncodeGitArg("commit"), EncodeGitArg("-m"),
+            EncodeGitArg("fix: \"quoted\" message with spaces"),
+            EncodeGitArg("--"), EncodeGitArg("path with spaces/a.txt"));
+        var args = GitCommandService.DecodeArgs(encoded);
+        Assert(args.Count == 5, $"expected 5 args, got {args.Count}");
+        Assert(args[0] == "commit", "subcommand decode");
+        Assert(args[2] == "fix: \"quoted\" message with spaces", "message decode");
+        Assert(args[4] == "path with spaces/a.txt", "path decode");
+    }
+
+    private static void TestGitAllowlist()
+    {
+        Assert(GitCommandService.IsAllowed(new[] { "status", "--porcelain=v1", "-b" }),
+            "status allowed");
+        Assert(GitCommandService.IsAllowed(new[] { "push" }), "push allowed");
+        Assert(!GitCommandService.IsAllowed(new[] { "config", "--list" }),
+            "config rejected");
+        Assert(!GitCommandService.IsAllowed(new[] { "-c", "core.sshCommand=evil", "push" }),
+            "-c rejected");
+        Assert(!GitCommandService.IsAllowed(new[] { "push", "--receive-pack=evil" }),
+            "receive-pack rejected");
+        Assert(!GitCommandService.IsAllowed(Array.Empty<string>()), "empty rejected");
     }
 
     /// <summary>Runs one OpenSSH client command against the local test server.</summary>
