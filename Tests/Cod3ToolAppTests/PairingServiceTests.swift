@@ -12,7 +12,7 @@ import Cod3ToolCore
 @testable import Cod3ToolApp
 
 /// In-memory KeychainStoring for deterministic unit tests.
-private struct InMemoryKeychain: KeychainStoring {
+private final class InMemoryKeychain: KeychainStoring {
     private var items: [String: Data] = [:]
 
     private func id(service: String, account: String) -> String {
@@ -114,7 +114,7 @@ final class PairingServiceTests: XCTestCase {
         let message = Data("cod3tool pairing".utf8)
         let signature = try privateKey.signature(for: message)
 
-        XCTAssertTrue(signature.isValidated(with: publicKey, message: message))
+        XCTAssertTrue(publicKey.isValidSignature(signature, for: message))
         XCTAssertEqual(loaded.publicKey, stored.publicKey)
     }
 

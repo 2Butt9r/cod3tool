@@ -56,15 +56,15 @@ final class SaveCoordinatorTests: XCTestCase {
                   lastKnownRemoteMTime: mtime, lastKnownRemoteSize: size)
     }
 
-    private func assertThrows<T: Error & Equatable>(_ error: T.Type,
+    private func assertThrows<T: Error & Equatable>(_ expected: T,
                                                     _ expression: () async throws -> Void,
                                                     file: StaticString = #filePath,
                                                     line: UInt = #line) async {
         do {
             try await expression()
-            XCTFail("expected \(error) to be thrown", file: file, line: line)
+            XCTFail("expected \(expected) to be thrown", file: file, line: line)
         } catch {
-            XCTAssertEqual(error as? T, error, file: file, line: line)
+            XCTAssertEqual(error as? T, expected, file: file, line: line)
         }
     }
 
@@ -89,7 +89,7 @@ final class SaveCoordinatorTests: XCTestCase {
         sftp.files["/home/user/notes.txt"] = (Data("remote".utf8), 2000)
         let coord = SaveCoordinator(sftp: sftp)
         let tab = makeTab(mtime: Date(timeIntervalSince1970: 1000))
-        await assertThrows(SaveError.conflict.self) {
+        await assertThrows(SaveError.conflict) {
             _ = try await coord.save(tab: tab)
         }
         XCTAssertEqual(sftp.writeCount, 0, "conflict must block the write")
@@ -100,7 +100,7 @@ final class SaveCoordinatorTests: XCTestCase {
         sftp.files["/home/user/notes.txt"] = (Data("abcdef".utf8), 1000)
         let coord = SaveCoordinator(sftp: sftp)
         let tab = makeTab(mtime: Date(timeIntervalSince1970: 1000), size: 5)
-        await assertThrows(SaveError.conflict.self) {
+        await assertThrows(SaveError.conflict) {
             _ = try await coord.save(tab: tab)
         }
         XCTAssertEqual(sftp.writeCount, 0)
@@ -143,7 +143,7 @@ final class SaveCoordinatorTests: XCTestCase {
         let sftp = FakeSFTP()
         let coord = SaveCoordinator(sftp: sftp)
         let tab = makeTab()
-        await assertThrows(SaveError.saveAsNameSameAsOriginal.self) {
+        await assertThrows(SaveError.saveAsNameSameAsOriginal) {
             _ = try await coord.save(tab: tab, resolution: .saveAsNew(name: "notes.txt"))
         }
         XCTAssertEqual(sftp.writeCount, 0, "same-name save-as must be blocked")
@@ -153,10 +153,10 @@ final class SaveCoordinatorTests: XCTestCase {
         let sftp = FakeSFTP()
         let coord = SaveCoordinator(sftp: sftp)
         let tab = makeTab()
-        await assertThrows(SaveError.invalidSaveAsName.self) {
+        await assertThrows(SaveError.invalidSaveAsName) {
             _ = try await coord.save(tab: tab, resolution: .saveAsNew(name: "   "))
         }
-        await assertThrows(SaveError.invalidSaveAsName.self) {
+        await assertThrows(SaveError.invalidSaveAsName) {
             _ = try await coord.save(tab: tab, resolution: .saveAsNew(name: "sub/x.txt"))
         }
         XCTAssertEqual(sftp.writeCount, 0)
