@@ -114,26 +114,27 @@ public final class SSHChannelProviderAdapter: SSHChannelProvider, @unchecked Sen
             guard self.channel == nil else { return }
             guard !self.closed else { throw AdapterError.alreadyClosed }
 
-            let channel = EmbeddedChannel(handler: AdapterPipelineObserver(self))
-            do {
-                let ssh = NIOSSHHandler(
-                    role: .client(
-                        SSHClientConfiguration(
-                            userAuthDelegate: AdapterPublicKeyAuthDelegate(
-                                username: self.username,
-                                privateKey: self.privateKey
-                            ),
-                            serverAuthDelegate: AdapterHostKeyDelegate(policy: self.hostKeyPolicy)
-                        )
-                    ),
-                    allocator: channel.allocator,
-                    inboundChildChannelInitializer: nil
-                )
-                try channel.pipeline.syncOperations.addHandler(ssh)
-                channel.pipeline.fireChannelActive()
-            } catch {
-                try? channel.finish()
-                throw error
+            let ssh = NIOSSHHandler(
+                role: .client(
+                    SSHClientConfiguration(
+                        userAuthDelegate: AdapterPublicKeyAuthDelegate(
+                            username: self.username,
+                            privateKey: self.privateKey
+                        ),
+                        serverAuthDelegate: AdapterHostKeyDelegate(policy: self.hostKeyPolicy)
+                    )
+                ),
+                allocator: ByteBufferAllocator(),
+                inboundChildChannelInitializer: nil
+            )
+            let channel = EmbeddedChannel(handler: ssh)
+            channel.closeFuture.whenComplete { [weak self] _ in
+                guard let self else { return }
+                self.stateLock.lock()
+                if self.firstError == nil {
+                    self.firstError = AdapterError.notConnected
+                }
+                self.stateLock.unlock()
             }
             self.channel = channel
         }

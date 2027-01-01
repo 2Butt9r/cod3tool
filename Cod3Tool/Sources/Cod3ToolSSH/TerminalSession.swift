@@ -159,26 +159,27 @@ public final class TerminalSession: @unchecked Sendable {
             }
             guard !self.closed else { throw SessionError.alreadyClosed }
 
-            let channel = EmbeddedChannel(handler: TerminalPipelineObserver(self))
-            do {
-                let ssh = NIOSSHHandler(
-                    role: .client(
-                        SSHClientConfiguration(
-                            userAuthDelegate: TerminalPublicKeyAuthDelegate(
-                                username: self.username,
-                                privateKey: self.privateKey
-                            ),
-                            serverAuthDelegate: TerminalHostKeyDelegate(policy: self.hostKeyPolicy)
-                        )
-                    ),
-                    allocator: channel.allocator,
-                    inboundChildChannelInitializer: nil
-                )
-                try channel.pipeline.syncOperations.addHandler(ssh)
-                channel.pipeline.fireChannelActive()
-            } catch {
-                try? channel.finish()
-                throw error
+            let ssh = NIOSSHHandler(
+                role: .client(
+                    SSHClientConfiguration(
+                        userAuthDelegate: TerminalPublicKeyAuthDelegate(
+                            username: self.username,
+                            privateKey: self.privateKey
+                        ),
+                        serverAuthDelegate: TerminalHostKeyDelegate(policy: self.hostKeyPolicy)
+                    )
+                ),
+                allocator: ByteBufferAllocator(),
+                inboundChildChannelInitializer: nil
+            )
+            let channel = EmbeddedChannel(handler: ssh)
+            channel.closeFuture.whenComplete { [weak self] _ in
+                guard let self else { return }
+                self.stateLock.lock()
+                if self.firstError == nil {
+                    self.firstError = SessionError.notConnected
+                }
+                self.stateLock.unlock()
             }
             self.channel = channel
 
