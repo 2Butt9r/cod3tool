@@ -57,6 +57,41 @@ public struct TerminalView: UIViewRepresentable {
         let session: TerminalSessionProviding
         weak var terminalView: SwiftTerm.TerminalView?
         private var lastInput = ""
+
+        /// Output throttle (todo: 效能): shell output is coalesced and fed
+        /// to SwiftTerm at most every ~33ms (or immediately once 64KB is
+        /// buffered), so cat of a huge file cannot flood the main thread
+        /// with one feed per network chunk.
+        private var outputBuffer = Data()
+        private var flushScheduled = false
+        static let flushInterval: TimeInterval = 0.033
+        static let flushByteLimit = 64 * 1024
+
+        /// Buffer one output chunk; flush now if large, else schedule.
+        /// Main-thread only (callers dispatch to main first).
+        func enqueueOutput(_ data: Data) {
+            outputBuffer.append(data)
+            if outputBuffer.count >= Self.flushByteLimit {
+                flushOutput()
+            } else if !flushScheduled {
+                flushScheduled = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.flushInterval) { [weak self] in
+                    self?.flushScheduled = false
+                    self?.flushOutput()
+                }
+            }
+        }
+
+        /// Feed all buffered output to the terminal in one call.
+        func flushOutput() {
+            guard !outputBuffer.isEmpty, let tv = terminalView else {
+                outputBuffer.removeAll(keepingCapacity: true)
+                return
+            }
+            let chunk = outputBuffer
+            outputBuffer.removeAll(keepingCapacity: true)
+            tv.feed(byteArray: ArraySlice([UInt8](chunk)))
+        }
         private var insetCancellable: AnyCancellable?
 
         init(session: TerminalSessionProviding) {
@@ -163,15 +198,17 @@ public struct TerminalView: UIViewRepresentable {
         terminalView.font = font
 
         // Shell output → feed into terminal view on main thread
+        let coordinator = context.coordinator
         session.onOutput = { data in
             DispatchQueue.main.async {
-                terminalView.feed(byteArray: ArraySlice([UInt8](data)))
+                coordinator.enqueueOutput(data)
             }
         }
 
         // Process exited → show exit code
         session.onExit = { code in
             DispatchQueue.main.async {
+                coordinator.flushOutput()
                 let message = "Process exited with code \(code)\n"
                 terminalView.feed(byteArray: ArraySlice([UInt8](message.utf8)))
             }
