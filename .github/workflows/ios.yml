@@ -16,7 +16,7 @@ concurrency:
 jobs:
   test:
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
@@ -32,7 +32,7 @@ jobs:
   build-ipa:
     needs: test
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
