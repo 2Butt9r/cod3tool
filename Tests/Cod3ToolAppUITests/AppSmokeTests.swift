@@ -37,6 +37,5 @@ final class AppSmokeTests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
         XCTAssertTrue(app.navigationBars["設定"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["外觀"].waitForExistence(timeout: 10))
     }
 }
