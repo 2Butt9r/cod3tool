@@ -92,6 +92,7 @@ private func nodeFiles(_ rows: [FileTreeViewModel.Row]) -> [RemoteFile] {
     }
 }
 
+@MainActor
 final class FileTreeViewModelTests: XCTestCase {
     // MARK: Path helpers
 

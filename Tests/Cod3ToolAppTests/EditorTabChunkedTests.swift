@@ -6,6 +6,7 @@
 // corrupts the original file.
 
 import XCTest
+import Cod3ToolCore
 import Cod3ToolSSH
 @testable import Cod3ToolApp
 
@@ -76,6 +77,7 @@ private final class ChunkedFakeSFTP: SFTPClientProtocol, @unchecked Sendable {
     func delete(_ path: String) async throws { files.removeValue(forKey: path) }
 }
 
+@MainActor
 final class EditorTabChunkedTests: XCTestCase {
 
     // MARK: - EditorTab dirty-state transitions
@@ -323,7 +325,7 @@ final class EditorTabChunkedTests: XCTestCase {
         tab.edit(chunkIndex: 0, newContent: "AAAAAAA", newByteLength: 7)
 
         let coordinator = ChunkedSaveCoordinator(sftp: fake)
-        let written = try await coordinator.save(tab: tab, resolution: .saveAsNew("copy.txt"))
+        let written = try await coordinator.save(tab: tab, resolution: .saveAsNew(name: "copy.txt"))
         XCTAssertEqual(written, "/remote/copy.txt")
         XCTAssertEqual(fake.files["/remote/copy.txt"],
                        FileTextCodec.encode("AAAAAAABBBBCCCC"))
