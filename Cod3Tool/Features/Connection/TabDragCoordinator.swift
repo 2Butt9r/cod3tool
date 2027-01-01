@@ -35,12 +35,14 @@ final class TabDragCoordinator {
     /// Handle a tab dropped onto `targetModel`'s tab bar, before the tab
     /// currently identified by `targetID` (nil = append at the end).
     /// Same window -> reorder; different window -> move the tab over.
-    func handleDrop(tabID: String, targetModel: SessionMainWindowModel, targetID: String?) {
+    func handleDrop(tabID: String, targetModel: SessionMainWindowModel, targetID: String?, targetWindow: Int = 1) {
         guard let source = sourceModel(forTabID: tabID) else { return }
         if source === targetModel {
-            targetModel.move(tabID: tabID, before: targetID)
+            // Same model: reorder and/or move across the two windows.
+            targetModel.move(tabID: tabID, before: targetID, toWindow: targetWindow)
+            if targetWindow == 2 { targetModel.showSecondWindow = true }
         } else if let tab = source.take(tabID: tabID) {
-            targetModel.insert(tab, before: targetID)
+            targetModel.insert(tab, before: targetID, toWindow: targetWindow)
         }
     }
 }

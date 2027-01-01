@@ -124,23 +124,21 @@ public final class KeyboardInputView: UIInputView {
     }
 
     /// Total on-screen height of the custom keyboard, mirroring exactly the
-    /// layout `KeyboardView` produces: toolbar row + 3 key rows + bottom row,
-    /// plus margins and gaps. (Portrait and landscape both stack the toolbar
-    /// above the key body.)
+    /// layout `KeyboardView` produces. Portrait: toolbar row + 3 key rows +
+    /// bottom row. Landscape (Phase 8): no toolbar row — main keys left,
+    /// 3x4 cluster right — so just 3 key rows + bottom row at the narrower
+    /// main-key metrics.
     static func totalHeight(forWidth width: CGFloat, height: CGFloat) -> CGFloat {
         let m = KeyboardMetrics(width: width)
-        // In landscape the whole body (toolbar included) is laid out with
-        // the narrower `lm` metrics (full width minus margins and one gap)
-        // — mirror KeyboardView exactly.
-        let km = width > height
-            ? KeyboardMetrics(width: width - 2 * m.margin - m.gap)
-            : m
-        // EditorToolbar / TerminalToolbar add 4pt vertical padding around
-        // the keyHeight row.
-        let toolbarRow = km.toolbarKeyHeight + 8
-        let keyRows = 3 * km.keyHeight + 2 * km.gap
-        let bottomRow = km.bottomKeyHeight
-        return 2 * m.margin + toolbarRow + m.gap + keyRows + m.gap + bottomRow
+        if width > height {
+            let rightWidth = width * 0.23
+            let km = KeyboardMetrics(width: width - 2 * m.margin - rightWidth - m.gap)
+            let keyRows = 3 * km.keyHeight + 2 * km.gap
+            return 2 * m.margin + keyRows + km.gap + km.bottomKeyHeight
+        }
+        let toolbarRow = m.toolbarKeyHeight + 8
+        let keyRows = 3 * m.keyHeight + 2 * m.gap
+        return 2 * m.margin + toolbarRow + m.gap + keyRows + m.gap + m.bottomKeyHeight
     }
 
     /// While a hardware keyboard is connected, detach the custom keyboard

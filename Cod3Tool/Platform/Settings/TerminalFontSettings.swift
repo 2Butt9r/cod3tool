@@ -10,7 +10,7 @@ enum TerminalFontSettings {
     /// Base point size at 100% (matches the original hardcoded Menlo 14).
     static let baseFontSize: Double = 14
     static let defaultPercent = 100
-    static let minPercent = 50
+    static let minPercent = 70
     static let maxPercent = 200
     static let stepPercent = 10
 
@@ -22,7 +22,7 @@ enum TerminalFontSettings {
     /// Defaults to 100% when unset or out of range.
     static func loadPercent() -> Int {
         let stored = UserDefaults.standard.integer(forKey: Keys.fontScalePercent)
-        return clamp(stored)
+        return stored == 0 ? defaultPercent : clamp(stored)
     }
 
     /// Persist the given scale percent (clamped).

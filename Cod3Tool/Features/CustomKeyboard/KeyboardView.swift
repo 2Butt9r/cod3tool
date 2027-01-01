@@ -186,37 +186,32 @@ public struct KeyboardView: View {
         GeometryReader { geo in
             let m = KeyboardMetrics(width: geo.size.width)
             let isLandscape = geo.size.width > geo.size.height
-            // Both editor and terminal use a full-width top toolbar row in
-            // landscape (dismiss pinned to the far right); no right-side grid.
-            let rightWidth: CGFloat = 0
+            // Landscape (Phase 8): main keys left, 3x4 function cluster
+            // right, bottom row keeps 123 / space / Return under the main
+            // keys. No toolbar row above, no strip below.
+            let rightWidth: CGFloat = isLandscape ? geo.size.width * 0.23 : 0
             let leftWidth = isLandscape
                 ? geo.size.width - 2 * m.margin - rightWidth - m.gap
                 : geo.size.width
             let lm = KeyboardMetrics(width: leftWidth)
             ZStack(alignment: .top) {
                 if isLandscape {
-                    // Landscape: bottom row keeps 123 / space / Return.
-                    // Editor and terminal: full-width top toolbar row,
-                    // dismiss pinned to the far right edge of the keyboard.
-                    VStack(spacing: m.gap) {
-                        if mode == .editor {
-                            editorToolbar(lm)
-                        } else {
-                            terminalToolbarRow(lm)
-                        }
-                        HStack(alignment: .top, spacing: m.gap) {
+                    HStack(alignment: .top, spacing: m.gap) {
+                        VStack(spacing: lm.gap) {
                             if session.isTouchpadMode {
-                                VStack(spacing: lm.gap) {
-                                    touchpadSurface(lm)
-                                    bottomRow(lm)
-                                }
+                                touchpadSurface(lm)
                             } else {
-                                VStack(spacing: lm.gap) {
-                                    mainKeyArea(lm)
-                                    bottomRow(lm)
-                                }
+                                mainKeyArea(lm)
                             }
+                            bottomRow(lm)
                         }
+                        .frame(width: leftWidth)
+                        LandscapeKeyboardCluster(
+                            mode: mode,
+                            onAction: { action in session.handleToolbar(action) },
+                            keyHeight: (3 * lm.keyHeight + lm.bottomKeyHeight) / 4
+                        )
+                        .frame(width: rightWidth)
                     }
                     .padding(m.margin)
                 } else {

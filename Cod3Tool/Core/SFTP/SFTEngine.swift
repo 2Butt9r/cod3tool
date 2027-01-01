@@ -16,6 +16,10 @@ public protocol SFTEngine: Sendable {
     func rename(oldPath: String, newPath: String) async throws
     /// Remove a file or an empty directory.
     func remove(path: String) async throws
+    /// Read a whole file (copy support, Phase 8).
+    func readFile(path: String) async throws -> Data
+    /// Write a whole file, truncating (copy support, Phase 8).
+    func writeFile(path: String, data: Data) async throws
 }
 
 extension SFTPClient: SFTEngine {
@@ -37,5 +41,22 @@ extension SFTPClient: SFTEngine {
 
     public func remove(path: String) async throws {
         try await remove(path)
+    }
+
+    public func readFile(path: String) async throws -> Data {
+        var data = Data()
+        var offset: UInt64 = 0
+        while true {
+            let chunk = try await read(path, offset: offset, length: 256 * 1024)
+            if chunk.isEmpty { break }
+            data.append(chunk)
+            offset += UInt64(chunk.count)
+            if chunk.count < 256 * 1024 { break }
+        }
+        return data
+    }
+
+    public func writeFile(path: String, data: Data) async throws {
+        try await write(path, data: data, truncate: true)
     }
 }

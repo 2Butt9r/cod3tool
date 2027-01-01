@@ -361,3 +361,117 @@ private struct ToolbarButtonStyle: ButtonStyle {
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
+
+// MARK: - Landscape right-side cluster (Phase 8)
+
+/// Landscape function cluster: 3 columns x 4 rows on the right of the main
+/// keys, no toolbar row above and no strip below (rules.md keyboard spec).
+/// Terminal: 複製↑貼上 / ←↓→ / Esc Ctrl+C Ctrl+D / Tab Ctrl 收起.
+/// Editor:   複製儲存貼上 / 復原重做剪下 / 全選縮排取消縮排 / Tab ... 收起.
+public struct LandscapeKeyboardCluster: View {
+    let mode: KeyboardMode
+    let onAction: (KeyboardToolbar.ToolbarAction) -> Void
+    var keyHeight: CGFloat = 36
+    @Environment(\.colorScheme) var colorScheme
+
+    private var rows: [[KeyboardToolbar.ToolbarAction]] {
+        switch mode {
+        case .terminal:
+            return [[.copy, .arrowUp, .paste],
+                    [.arrowLeft, .arrowDown, .arrowRight],
+                    [.esc, .ctrlC, .ctrlD],
+                    [.tab, .ctrl, .dismiss]]
+        case .editor:
+            return [[.copy, .save, .paste],
+                    [.undo, .redo, .cut],
+                    [.selectAll, .indent, .outdent],
+                    [.tab, .more, .dismiss]]
+        }
+    }
+
+    public var body: some View {
+        VStack(spacing: 4) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 4) {
+                    ForEach(row, id: \.self) { action in
+                        Button {
+                            onAction(action)
+                        } label: {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(buttonBackground(action))
+                                    .frame(height: keyHeight)
+                                buttonLabel(action)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(ToolbarButtonStyle(isDark: colorScheme == .dark))
+                        .accessibilityLabel(accessibilityName(action))
+                    }
+                }
+            }
+        }
+    }
+
+    private func accessibilityName(_ action: KeyboardToolbar.ToolbarAction) -> String {
+        switch action {
+        case .copy: return "複製"
+        case .paste: return "貼上"
+        case .undo: return "復原"
+        case .redo: return "重做"
+        case .save: return "儲存"
+        case .cut: return "剪下"
+        case .selectAll: return "全選"
+        case .indent: return "縮排"
+        case .outdent: return "取消縮排"
+        case .tab: return "Tab"
+        case .arrowUp: return "上"
+        case .arrowDown: return "下"
+        case .arrowLeft: return "左"
+        case .arrowRight: return "右"
+        case .esc: return "Esc"
+        case .ctrlC: return "Ctrl+C"
+        case .ctrlD: return "Ctrl+D"
+        case .ctrl: return "Ctrl"
+        case .dismiss: return "收起鍵盤"
+        case .more: return "更多"
+        }
+    }
+
+    @ViewBuilder
+    private func buttonLabel(_ action: KeyboardToolbar.ToolbarAction) -> some View {
+        switch action {
+        case .copy: Image(systemName: "doc.on.doc").font(.system(size: 12))
+        case .paste: Image(systemName: "doc.on.clipboard").font(.system(size: 12))
+        case .undo: Image(systemName: "arrow.uturn.backward").font(.system(size: 12))
+        case .redo: Image(systemName: "arrow.uturn.forward").font(.system(size: 12))
+        case .save: Image(systemName: "tray.and.arrow.down").font(.system(size: 12))
+        case .cut: Image(systemName: "scissors").font(.system(size: 12))
+        case .selectAll: Image(systemName: "text.badge.checkmark").font(.system(size: 12))
+        case .indent: Image(systemName: "indent").font(.system(size: 12))
+        case .outdent: Image(systemName: "outdent").font(.system(size: 12))
+        case .tab: Text("Tab").font(.system(size: 10, weight: .medium))
+        case .arrowUp: Image(systemName: "arrow.up").font(.system(size: 12))
+        case .arrowDown: Image(systemName: "arrow.down").font(.system(size: 12))
+        case .arrowLeft: Image(systemName: "arrow.left").font(.system(size: 12))
+        case .arrowRight: Image(systemName: "arrow.right").font(.system(size: 12))
+        case .esc: Text("Esc").font(.system(size: 10, weight: .medium))
+        case .ctrlC: Text("Ctrl+C").font(.system(size: 9, weight: .medium))
+        case .ctrlD: Text("Ctrl+D").font(.system(size: 9, weight: .medium))
+        case .ctrl: Text("Ctrl").font(.system(size: 10, weight: .medium))
+        case .dismiss: Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold))
+        case .more: Text("...").font(.system(size: 12, weight: .medium))
+        }
+    }
+
+    private func buttonBackground(_ action: KeyboardToolbar.ToolbarAction) -> Color {
+        if action == .dismiss {
+            return colorScheme == .dark
+                ? Color(red: 0.35, green: 0.35, blue: 0.40)
+                : Color(red: 0.80, green: 0.80, blue: 0.85)
+        }
+        return colorScheme == .dark
+            ? Color(red: 0.22, green: 0.22, blue: 0.25)
+            : Color(red: 0.90, green: 0.90, blue: 0.92)
+    }
+}

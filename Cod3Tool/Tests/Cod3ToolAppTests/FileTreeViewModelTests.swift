@@ -54,6 +54,15 @@ private final class FakeSFTEngine: SFTEngine, @unchecked Sendable {
                         mtime: nil, permissions: old?.permissions))
     }
 
+    var fileData: [String: Data] = [:]
+    func readFile(path: String) async throws -> Data { fileData[path] ?? Data() }
+    func writeFile(path: String, data: Data) async throws {
+        fileData[path] = data
+        let (parent, name) = Self.parentName(path)
+        listing[parent, default: []].append(
+            RemoteEntry(name: name, isDirectory: false, size: UInt64(data.count), mtime: nil, permissions: nil))
+    }
+
     func remove(path: String) async throws {
         removed.append(path)
         let (parent, name) = Self.parentName(path)

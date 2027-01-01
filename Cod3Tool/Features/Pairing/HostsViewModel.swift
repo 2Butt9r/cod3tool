@@ -249,6 +249,7 @@ final class HostsViewModel: ObservableObject {
     /// Open the relay channel for a host straight away using its stored
     /// token. No pairing, no confirmation dialog.
     func connect(to host: Host) {
+        RecentFilesStore.addHost(host.id)
         guard connectedHostId == nil, connectingHostId == nil else { return }
         guard let token = store.token(for: host.id) else {
             removeHost(host.id, banner: "找不到配對憑證，請重新配對")

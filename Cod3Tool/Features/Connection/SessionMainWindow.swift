@@ -19,16 +19,21 @@ struct OpenFileTab: Identifiable, Equatable {
     /// True while the tab has unsaved changes (shown as a dot on the chip).
     /// Set by the editor / save flow (todo: 儲存流程); the tab bar only reads it.
     var isDirty: Bool = false
+    /// Which window this tab belongs to (1 = main, 2 = secondary).
+    /// Portrait merges both windows into one tab bar marked ①/②;
+    /// rotating back to landscape splits by this value (Phase 8).
+    var originWindow: Int = 1
 
-    init(path: String, name: String, mode: Mode) {
-        self.init(id: "\(Self.prefix(for: mode)):\(path)", path: path, name: name, mode: mode)
+    init(path: String, name: String, mode: Mode, originWindow: Int = 1) {
+        self.init(id: "\(Self.prefix(for: mode)):\(path)", path: path, name: name, mode: mode, originWindow: originWindow)
     }
 
-    init(id: String, path: String, name: String, mode: Mode) {
+    init(id: String, path: String, name: String, mode: Mode, originWindow: Int = 1) {
         self.id = id
         self.path = path
         self.name = name
         self.mode = mode
+        self.originWindow = originWindow
     }
 
     private static func prefix(for mode: Mode) -> String {
@@ -44,7 +49,24 @@ struct OpenFileTab: Identifiable, Equatable {
 @MainActor
 final class SessionMainWindowModel: ObservableObject {
     @Published private(set) var tabs: [OpenFileTab] = []
-    @Published var activeID: String?
+    /// Active tab per window (1 = main, 2 = secondary). One model holds
+    /// every tab; each window view filters by `originWindow`, so rotation
+    /// never recreates tabs, sessions, or scroll state (Phase 8).
+    @Published var activeIDs: [Int: String] = [:]
+    /// Whether the secondary window is shown in landscape.
+    @Published var showSecondWindow = false
+    /// Last window whose tab was activated (portrait merged view follows it).
+    @Published var lastActivatedWindow = 1
+    var activeID: String? {
+        get { activeIDs[1] }
+        set { activeIDs[1] = newValue }
+    }
+    func tabs(in window: Int) -> [OpenFileTab] { tabs.filter { $0.originWindow == window } }
+    func activeTab(in window: Int) -> OpenFileTab? {
+        guard let id = activeIDs[window] else { return nil }
+        return tabs.first { $0.id == id && $0.originWindow == window }
+    }
+    func setActive(_ id: String?, in window: Int) { activeIDs[window] = id; lastActivatedWindow = window }
     /// SSH connection backing Terminal tabs (set by SessionScreen before use).
     var sshService: SSHSessionService?
     /// One shell session per Terminal tab, keyed by tab id.
@@ -66,7 +88,15 @@ final class SessionMainWindowModel: ObservableObject {
     /// True while the in-window file picker (todo: 視窗內檔案總管) is showing
     /// in place of the tab content. Opening it does not change `activeID`,
     /// so exiting returns to the original tab.
-    @Published var pickerOpen = false
+    @Published var pickerOpenWindows: Set<Int> = []
+    var pickerOpen: Bool {
+        get { pickerOpenWindows.contains(1) }
+        set { setPickerOpen(newValue, in: 1) }
+    }
+    func isPickerOpen(in window: Int) -> Bool { pickerOpenWindows.contains(window) }
+    func setPickerOpen(_ open: Bool, in window: Int) {
+        if open { pickerOpenWindows.insert(window) } else { pickerOpenWindows.remove(window) }
+    }
     /// Save hook for closing dirty tabs (todo: 關閉分頁未儲存確認). When set,
     /// the close confirmation's 儲存 button calls it; the tab closes only if
     /// the save succeeds. When nil the 儲存 button is disabled.
@@ -74,29 +104,38 @@ final class SessionMainWindowModel: ObservableObject {
     /// Called when a tab is closed so the EditorStore can drop its state.
     var onCloseTab: ((String) -> Void)?
 
-    var activeTab: OpenFileTab? {
-        guard let id = activeID else { return nil }
-        return tabs.first { $0.id == id }
-    }
+    var activeTab: OpenFileTab? { activeTab(in: 1) }
 
-    func open(path: String, name: String, mode: OpenFileTab.Mode) {
-        let tab = OpenFileTab(path: path, name: name, mode: mode)
-        if let idx = tabs.firstIndex(where: { $0.id == tab.id }) {
-            tabs[idx] = tab
+    func open(path: String, name: String, mode: OpenFileTab.Mode, in window: Int = 1) {
+        let tab = OpenFileTab(path: path, name: name, mode: mode, originWindow: window)
+        // Same file + same mode in the SAME window: no duplicate.
+        if let idx = tabs.firstIndex(where: { $0.id == tab.id && $0.originWindow == window }) {
+            tabs[idx].isDirty = tabs[idx].isDirty
+        } else if tabs.contains(where: { $0.id == tab.id }) {
+            // Same file+mode already open in the other window: ids must stay
+            // unique for editor/preview stores, so suffix the window.
+            var copy = tab
+            copy = OpenFileTab(id: tab.id + "#w\(window)", path: path, name: name, mode: mode, originWindow: window)
+            tabs.append(copy)
+            activeIDs[window] = copy.id
+            lastActivatedWindow = window
+            return
         } else {
             tabs.append(tab)
         }
-        activeID = tab.id
+        activeIDs[window] = tab.id
+        lastActivatedWindow = window
     }
 
     /// Terminal / Git shortcuts from the in-window picker's top row. Each
     /// Terminal tab is its own session (todo: Terminal 一個分頁就是一個
     /// session), so ids are unique. Tab content is a placeholder until the
     /// Terminal / Git tab items land.
-    func openTerminal() {
-        let tab = OpenFileTab(id: "t:\(UUID().uuidString)", path: "", name: "Terminal", mode: .terminal)
+    func openTerminal(in window: Int = 1) {
+        let tab = OpenFileTab(id: "t:\(UUID().uuidString)", path: "", name: "Terminal", mode: .terminal, originWindow: window)
         tabs.append(tab)
-        activeID = tab.id
+        activeIDs[window] = tab.id
+        lastActivatedWindow = window
         // One shell channel per Terminal tab (todo: Terminal 一個分頁就是一個 session).
         if let sshService {
             let session = RelayShellSession(service: sshService)
@@ -105,10 +144,11 @@ final class SessionMainWindowModel: ObservableObject {
         }
     }
 
-    func openGit() {
-        let tab = OpenFileTab(id: "g:\(UUID().uuidString)", path: "", name: "Git", mode: .git)
+    func openGit(in window: Int = 1) {
+        let tab = OpenFileTab(id: "g:\(UUID().uuidString)", path: "", name: "Git", mode: .git, originWindow: window)
         tabs.append(tab)
-        activeID = tab.id
+        activeIDs[window] = tab.id
+        lastActivatedWindow = window
     }
 
     func close(_ id: String) {
@@ -116,10 +156,15 @@ final class SessionMainWindowModel: ObservableObject {
         if let session = terminalSessions.removeValue(forKey: id) {
             Task { await session.disconnect() }
         }
+        let closedWindow = tabs.first { $0.id == id }?.originWindow ?? 1
         tabs.removeAll { $0.id == id }
         onCloseTab?(id)
-        if activeID == id {
-            activeID = tabs.last?.id
+        if activeIDs[closedWindow] == id {
+            activeIDs[closedWindow] = tabs.last { $0.originWindow == closedWindow }?.id
+        }
+        // Secondary window's last tab closed: the window collapses.
+        if closedWindow == 2 && tabs(in: 2).isEmpty {
+            showSecondWindow = false
         }
     }
 
@@ -149,19 +194,18 @@ final class SessionMainWindowModel: ObservableObject {
     func take(tabID: String) -> OpenFileTab? {
         guard let idx = tabs.firstIndex(where: { $0.id == tabID }) else { return nil }
         let tab = tabs.remove(at: idx)
-        if activeID == tabID {
-            activeID = tabs.indices.contains(min(idx, tabs.count - 1))
-                ? tabs[min(idx, tabs.count - 1)].id
-                : tabs.last?.id
+        if activeIDs[tab.originWindow] == tabID {
+            activeIDs[tab.originWindow] = tabs.last { $0.originWindow == tab.originWindow }?.id
         }
         return tab
     }
 
     /// Reorder: move the tab `tabID` to just before the tab `targetID`
     /// (nil = move to the end). Same-window drag only.
-    func move(tabID: String, before targetID: String?) {
+    func move(tabID: String, before targetID: String?, toWindow: Int? = nil) {
         guard let from = tabs.firstIndex(where: { $0.id == tabID }) else { return }
-        let tab = tabs.remove(at: from)
+        var tab = tabs.remove(at: from)
+        if let toWindow { tab.originWindow = toWindow }
         let to: Int
         if let targetID, let targetIdx = tabs.firstIndex(where: { $0.id == targetID }) {
             to = targetIdx
@@ -169,13 +213,16 @@ final class SessionMainWindowModel: ObservableObject {
             to = tabs.count
         }
         tabs.insert(tab, at: to)
+        if let toWindow { activeIDs[toWindow] = tab.id }
     }
 
     /// Insert a tab taken from another window (cross-window move in
     /// landscape). Skips duplicates: if this window already has a tab with
     /// the same id, the incoming copy is dropped.
-    func insert(_ tab: OpenFileTab, before targetID: String?) {
+    func insert(_ tab: OpenFileTab, before targetID: String?, toWindow: Int = 1) {
         guard !hasTab(tab.id) else { return }
+        var tab = tab
+        tab.originWindow = toWindow
         let to: Int
         if let targetID, let targetIdx = tabs.firstIndex(where: { $0.id == targetID }) {
             to = targetIdx
@@ -183,7 +230,7 @@ final class SessionMainWindowModel: ObservableObject {
             to = tabs.count
         }
         tabs.insert(tab, at: to)
-        activeID = tab.id
+        activeIDs[toWindow] = tab.id
     }
 }
 
@@ -193,10 +240,28 @@ struct SessionMainWindow: View {
     @ObservedObject var previewStore: PreviewStore
     let filePicker: WindowFilePickerModel
     let folderName: String
+    var computerName: String = ""
+    /// 1 = main window, 2 = secondary (landscape split).
+    var windowIndex: Int = 1
+    /// Portrait: one window, tab bar merges main then secondary tabs,
+    /// each marked ①/② by origin (Phase 8).
+    var mergedPortrait: Bool = false
     var onOpenDrawer: () -> Void
     var onPickFile: (RemoteFile) -> Void
     var onOpenSearch: () -> Void
     var onDisconnect: () -> Void
+    var onNewFile: (() -> Void)? = nil
+
+    private var visibleTabs: [OpenFileTab] {
+        mergedPortrait ? model.tabs(in: 1) + model.tabs(in: 2) : model.tabs(in: windowIndex)
+    }
+    private var visibleActiveTab: OpenFileTab? {
+        if mergedPortrait {
+            return model.activeTab(in: model.lastActivatedWindow)
+                ?? model.activeTab(in: 1) ?? model.activeTab(in: 2)
+        }
+        return model.activeTab(in: windowIndex)
+    }
     /// Tab whose close was requested while dirty (todo: 關閉分頁未儲存確認).
     @State private var pendingCloseTab: OpenFileTab?
 
@@ -204,24 +269,24 @@ struct SessionMainWindow: View {
         VStack(spacing: 0) {
             topBar
             Divider()
-            if model.pickerOpen {
+            if model.isPickerOpen(in: windowIndex) {
                 WindowFilePicker(
                     model: filePicker,
                     onOpenTerminal: {
-                        model.openTerminal()
-                        model.pickerOpen = false
+                        model.openTerminal(in: windowIndex)
+                        model.setPickerOpen(false, in: windowIndex)
                     },
                     onOpenGit: {
-                        model.openGit()
-                        model.pickerOpen = false
+                        model.openGit(in: windowIndex)
+                        model.setPickerOpen(false, in: windowIndex)
                     },
                     onSelectFile: { file in
-                        model.pickerOpen = false
+                        model.setPickerOpen(false, in: windowIndex)
                         onPickFile(file)
                     },
-                    onExit: { model.pickerOpen = false }
+                    onExit: { model.setPickerOpen(false, in: windowIndex) }
                 )
-            } else if let tab = model.activeTab {
+            } else if let tab = visibleActiveTab {
                 tabContent(tab)
             } else {
                 welcome
@@ -268,7 +333,7 @@ struct SessionMainWindow: View {
                 Image(systemName: "sidebar.leading")
             }
             .accessibilityLabel("檔案總管")
-            if model.tabs.isEmpty {
+            if visibleTabs.isEmpty {
                 Text(folderName)
                     .font(.headline)
                     .lineLimit(1)
@@ -277,12 +342,13 @@ struct SessionMainWindow: View {
             }
             Spacer()
             Button {
-                model.pickerOpen = true
+                model.setPickerOpen(true, in: windowIndex)
                 filePicker.loadCurrent()
             } label: {
                 Image(systemName: "plus")
             }
             .accessibilityLabel("開新分頁")
+            if windowIndex == 1 {
             Button(action: onOpenSearch) {
                 Image(systemName: "magnifyingglass")
             }
@@ -291,6 +357,7 @@ struct SessionMainWindow: View {
                 Image(systemName: "xmark.circle")
             }
             .accessibilityLabel("斷開連線")
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -299,7 +366,7 @@ struct SessionMainWindow: View {
     private var tabBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(model.tabs) { tab in
+                ForEach(visibleTabs) { tab in
                     tabChip(tab)
                 }
                 // Trailing drop zone: dropping here appends the tab at the
@@ -312,7 +379,8 @@ struct SessionMainWindow: View {
                         TabDragCoordinator.shared.handleDrop(
                             tabID: tabID,
                             targetModel: model,
-                            targetID: nil
+                            targetID: nil,
+                            targetWindow: windowIndex
                         )
                         return true
                     }
@@ -322,6 +390,12 @@ struct SessionMainWindow: View {
 
     private func tabChip(_ tab: OpenFileTab) -> some View {
         HStack(spacing: 4) {
+            if mergedPortrait {
+                Text(tab.originWindow == 2 ? "②" : "①")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(tab.originWindow == 2 ? "副視窗" : "主視窗")
+            }
             Image(systemName: tabIcon(tab.mode))
                 .font(.caption)
             Text(tab.name)
@@ -347,15 +421,17 @@ struct SessionMainWindow: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
+            .frame(minWidth: 28, minHeight: 28)
+            .accessibilityLabel("關閉分頁 \(tab.name)")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(
-            model.activeID == tab.id ? Color.accentColor.opacity(0.18) : Color.clear,
+            model.activeIDs[tab.originWindow] == tab.id ? Color.accentColor.opacity(0.18) : Color.clear,
             in: Capsule()
         )
         .contentShape(Capsule())
-        .onTapGesture { model.activeID = tab.id }
+        .onTapGesture { model.setActive(tab.id, in: tab.originWindow) }
         // 分頁可拖動調整順序；橫式拖到另一個視窗的分頁列上移過去
         // （todo: 分頁列 UI）。Drop on this chip = insert before it.
         .draggable(tab.id) {
@@ -443,15 +519,51 @@ struct SessionMainWindow: View {
     }
 
     private var welcome: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             Image(systemName: "folder")
                 .font(.system(size: 44))
                 .foregroundStyle(.blue)
             Text(folderName)
                 .font(.title2.bold())
-            Text("從左側抽屜選檔案開啟，或點上方 + 開新分頁")
+            if !computerName.isEmpty {
+                Text(computerName)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Text("開啟檔案、新增檔案，或直接開 Terminal / Git")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            VStack(spacing: 10) {
+                Button {
+                    model.setPickerOpen(true, in: windowIndex)
+                    filePicker.loadCurrent()
+                } label: {
+                    Label("開啟檔案", systemImage: "folder")
+                        .frame(maxWidth: 260)
+                }
+                .buttonStyle(.borderedProminent)
+                if let onNewFile {
+                    Button(action: onNewFile) {
+                        Label("新增檔案", systemImage: "doc.badge.plus")
+                            .frame(maxWidth: 260)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                Button {
+                    model.openTerminal(in: windowIndex)
+                } label: {
+                    Label("Terminal", systemImage: "terminal")
+                        .frame(maxWidth: 260)
+                }
+                .buttonStyle(.bordered)
+                Button {
+                    model.openGit(in: windowIndex)
+                } label: {
+                    Label("Git", systemImage: "arrow.triangle.branch")
+                        .frame(maxWidth: 260)
+                }
+                .buttonStyle(.bordered)
+            }
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

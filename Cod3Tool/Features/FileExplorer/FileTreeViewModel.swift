@@ -186,6 +186,60 @@ final class FileTreeViewModel: ObservableObject {
         await refresh(parent)
     }
 
+    /// 跨目錄移動（Phase 8）：rename 到目的地資料夾，名稱不變。
+    func move(_ file: RemoteFile, toDirectory dest: String) async throws {
+        try Self.validateDestination(file, dest: dest)
+        try await engine.rename(oldPath: file.path, newPath: Self.join(dest, file.name))
+        await refresh(Self.parentPath(of: file.path))
+        await refresh(dest)
+    }
+
+    /// 跨目錄複製（Phase 8）：檔案讀寫複製；資料夾遞迴複製。
+    func copy(_ file: RemoteFile, toDirectory dest: String) async throws {
+        try Self.validateDestination(file, dest: dest)
+        try await copyRecursive(file, toPath: Self.join(dest, file.name))
+        await refresh(dest)
+    }
+
+    private func copyRecursive(_ file: RemoteFile, toPath: String) async throws {
+        if file.isDirectory {
+            try await engine.createDirectory(path: toPath)
+            let entries = try await engine.listDirectory(path: file.path)
+            for entry in entries {
+                let child = RemoteFile(entry: entry, parentPath: file.path)
+                try await copyRecursive(child, toPath: Self.join(toPath, child.name))
+            }
+        } else {
+            let data = try await engine.readFile(path: file.path)
+            try await engine.writeFile(path: toPath, data: data)
+        }
+    }
+
+    enum DestinationError: LocalizedError {
+        case sameDirectory, intoOwnSubtree
+        var errorDescription: String? {
+            switch self {
+            case .sameDirectory: return "已經在這個資料夾裡了"
+            case .intoOwnSubtree: return "不能移動或複製到自己的子資料夾裡"
+            }
+        }
+    }
+
+    static func validateDestination(_ file: RemoteFile, dest: String) throws {
+        if parentPath(of: file.path) == dest { throw DestinationError.sameDirectory }
+        if file.isDirectory && (dest == file.path || dest.hasPrefix(file.path + "/")) {
+            throw DestinationError.intoOwnSubtree
+        }
+    }
+
+    /// Sub-directories of `path` for the move/copy destination picker.
+    func directories(in path: String) async throws -> [RemoteFile] {
+        try await engine.listDirectory(path: path)
+            .map { RemoteFile(entry: $0, parentPath: path) }
+            .filter { $0.isDirectory }
+            .sorted { Self.compare($0, $1) }
+    }
+
     func delete(_ file: RemoteFile) async throws {
         let parent = Self.parentPath(of: file.path)
         try await engine.remove(path: file.path)

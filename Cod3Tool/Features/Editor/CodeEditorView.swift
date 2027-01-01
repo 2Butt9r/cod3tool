@@ -67,7 +67,7 @@ public struct CodeEditorView: UIViewRepresentable {
         tv.smartDashesType = .no
         tv.smartInsertDeleteType = .no
         tv.spellCheckingType = .no
-        tv.font = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+        tv.font = UIFont.monospacedSystemFont(ofSize: EditorFontSettings.fontSize(forPercent: EditorFontSettings.loadPercent()), weight: .regular)
         tv.textColor = .label
         tv.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         context.coordinator.textView = tv
@@ -89,6 +89,13 @@ public struct CodeEditorView: UIViewRepresentable {
     }
 
     public func updateUIView(_ uiView: EditorContainerView, context: Context) {
+        if let tv = context.coordinator.textView {
+            let size = EditorFontSettings.fontSize(forPercent: EditorFontSettings.loadPercent())
+            if tv.font?.pointSize != size {
+                tv.font = UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+                context.coordinator.scheduleHighlight(tv)
+            }
+        }
         guard let tv = context.coordinator.textView, tv.text != text else { return }
         let selected = tv.selectedRange
         tv.text = text

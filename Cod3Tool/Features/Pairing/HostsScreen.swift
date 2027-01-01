@@ -125,9 +125,39 @@ struct HostsScreen: View {
 
     // MARK: - List
 
+    private var sortedHosts: [Host] {
+        let recent = RecentFilesStore.recentHostIds()
+        return vm.hosts.sorted { a, b in
+            let ia = recent.firstIndex(of: a.id) ?? Int.max
+            let ib = recent.firstIndex(of: b.id) ?? Int.max
+            return ia != ib ? ia < ib : a.name < b.name
+        }
+    }
+
     private var list: some View {
         List {
-            ForEach(vm.hosts) { host in
+            let recentFiles = RecentFilesStore.files()
+            if !recentFiles.isEmpty {
+                Section("最近開啟") {
+                    ForEach(recentFiles.prefix(5)) { file in
+                        Button {
+                            if let host = vm.hosts.first(where: { $0.id == file.hostId }) {
+                                vm.connect(to: host)
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label(file.name, systemImage: "doc")
+                                Text(file.path)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                }
+            }
+            Section("電腦") {
+            ForEach(sortedHosts) { host in
                 HostRow(
                     host: host,
                     isConnecting: vm.connectingHostId == host.id || vm.reconnectingHostId == host.id,
@@ -143,6 +173,7 @@ struct HostsScreen: View {
                         Label("解除綁定", systemImage: "link.badge.plus")
                     }
                 }
+            }
             }
         }
         .listStyle(.insetGrouped)

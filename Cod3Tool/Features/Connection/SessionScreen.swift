@@ -82,6 +82,15 @@ struct SessionScreen: View {
         .sheet(isPresented: $vm.showSettings) {
             SettingsScreen()
         }
+        .alert("新增檔案", isPresented: $vm.showNewFile) {
+            TextField("檔名", text: $vm.newFileName)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            Button("建立") { vm.createNewFile() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(vm.newFileError ?? "在目前資料夾建立新檔案並以編輯器打開。")
+        }
         .sheet(isPresented: $vm.showSearch) {
             if let search = vm.search {
                 SearchResultsView(
@@ -98,18 +107,68 @@ struct SessionScreen: View {
     private func sessionReadyView(root: String, tree: FileTreeViewModel, main: SessionMainWindowModel, picker: WindowFilePickerModel, store: EditorStore, preview: PreviewStore) -> some View {
         GeometryReader { geo in
             let drawerWidth = min(320, geo.size.width * 0.85)
+            let isLandscape = geo.size.width > geo.size.height
             ZStack(alignment: .leading) {
-                SessionMainWindow(
-                    model: main,
-                    editorStore: store,
-                    previewStore: preview,
-                    filePicker: picker,
-                    folderName: Self.displayName(for: root),
-                    onOpenDrawer: { vm.openDrawer() },
-                    onPickFile: { vm.openFile($0) },
-                    onOpenSearch: { vm.showSearch = true },
-                    onDisconnect: { vm.disconnect(); onDisconnect() }
-                )
+                if isLandscape {
+                    // Landscape: two windows side by side, each with its own
+                    // tab bar; secondary collapses when its last tab closes
+                    // and can be reopened with the split button (Phase 8).
+                    HStack(spacing: 0) {
+                        SessionMainWindow(
+                            model: main, editorStore: store, previewStore: preview,
+                            filePicker: picker,
+                            folderName: Self.displayName(for: root),
+                            computerName: host.name, windowIndex: 1,
+                            onOpenDrawer: { vm.openDrawer() },
+                            onPickFile: { vm.openFile($0, in: 1) },
+                            onOpenSearch: { vm.showSearch = true },
+                            onDisconnect: { vm.disconnect(); onDisconnect() },
+                            onNewFile: { vm.showNewFile = true }
+                        )
+                        if main.showSecondWindow, let picker2 = vm.secondFilePicker {
+                            Divider()
+                            SessionMainWindow(
+                                model: main, editorStore: store, previewStore: preview,
+                                filePicker: picker2,
+                                folderName: Self.displayName(for: root),
+                                computerName: host.name, windowIndex: 2,
+                                onOpenDrawer: { vm.openDrawer() },
+                                onPickFile: { vm.openFile($0, in: 2) },
+                                onOpenSearch: { vm.showSearch = true },
+                                onDisconnect: { vm.disconnect(); onDisconnect() },
+                                onNewFile: { vm.showNewFile = true }
+                            )
+                        } else {
+                            VStack {
+                                Button {
+                                    main.showSecondWindow = true
+                                } label: {
+                                    Label("並排視窗", systemImage: "plus.rectangle.on.rectangle")
+                                        .font(.footnote)
+                                }
+                                .buttonStyle(.bordered)
+                                .accessibilityLabel("開啟並排視窗")
+                                Spacer()
+                            }
+                            .padding(.top, 8)
+                            .padding(.horizontal, 6)
+                        }
+                    }
+                } else {
+                    // Portrait: single window, merged tab bar with ①/②.
+                    SessionMainWindow(
+                        model: main, editorStore: store, previewStore: preview,
+                        filePicker: picker,
+                        folderName: Self.displayName(for: root),
+                        computerName: host.name, windowIndex: 1,
+                        mergedPortrait: true,
+                        onOpenDrawer: { vm.openDrawer() },
+                        onPickFile: { vm.openFile($0, in: main.lastActivatedWindow) },
+                        onOpenSearch: { vm.showSearch = true },
+                        onDisconnect: { vm.disconnect(); onDisconnect() },
+                        onNewFile: { vm.showNewFile = true }
+                    )
+                }
                 if vm.drawerOpen {
                     Color.black.opacity(0.4)
                         .ignoresSafeArea()
@@ -208,6 +267,11 @@ final class SessionViewModel: ObservableObject {
     @Published private(set) var fileTree: FileTreeViewModel?
     @Published private(set) var mainWindow: SessionMainWindowModel?
     @Published private(set) var filePicker: WindowFilePickerModel?
+    @Published private(set) var secondFilePicker: WindowFilePickerModel?
+    @Published var showNewFile = false
+    @Published var newFileName = ""
+    @Published var newFileError: String?
+    private var workspaceRoot: String?
     /// 編輯器分頁 store：開檔載入、儲存、衝突偵測都走它（SaveCoordinator 由 enterWorkspace 接上）。
     @Published private(set) var editorStore: EditorStore?
     /// 預覽分頁 store（Phase 6）：Markdown/HTML/圖片預覽與 300 ms 即時更新。
@@ -221,6 +285,7 @@ final class SessionViewModel: ObservableObject {
     /// 檔案大小上限警告：超過上限的檔案先警告，使用者可選唯讀預覽或分段編輯。
     @Published var pendingOverLimitFile: RemoteFile?
     @Published var showOverLimitAlert = false
+    private var pendingWindow = 1
 
     private let hostId: String
     private let hostName: String
@@ -298,6 +363,8 @@ final class SessionViewModel: ObservableObject {
         main.onCloseTab = { store.discard(tabID: $0); preview.discard(tabID: $0) }
         main.sshService = service
         let picker = WindowFilePickerModel(engine: sftp, root: root)
+        self.secondFilePicker = WindowFilePickerModel(engine: sftp, root: root)
+        self.workspaceRoot = root
         let search = SearchViewModel(service: service)
         self.fileTree = tree
         self.mainWindow = main
@@ -323,7 +390,8 @@ final class SessionViewModel: ObservableObject {
     /// Open a file tapped in the drawer (rules.md §4.3): image -> preview
     /// directly, .md/.html -> ask, everything else -> editor. Closes the
     /// drawer after opening.
-    func openFile(_ file: RemoteFile) {
+    func openFile(_ file: RemoteFile, in window: Int = 1) {
+        pendingWindow = window
         // 檔案大小上限（todo）：超過設定上限先警告，預設唯讀預覽；
         // 使用者可選分段編輯模式。
         if Self.exceedsSizeLimit(file) {
@@ -333,10 +401,10 @@ final class SessionViewModel: ObservableObject {
         }
         switch FileOpenKind.classify(extension: file.fileExtension) {
         case .editor:
-            mainWindow?.open(path: file.path, name: file.name, mode: .editor)
+            openTab(file, mode: .editor, in: window)
             closeDrawer()
         case .preview:
-            mainWindow?.open(path: file.path, name: file.name, mode: .preview)
+            openTab(file, mode: .preview, in: window)
             closeDrawer()
         case .ask:
             pendingAskFile = file
@@ -354,7 +422,7 @@ final class SessionViewModel: ObservableObject {
     /// Continue an "ask" open with the mode the user chose.
     func openAsk(mode: OpenFileTab.Mode) {
         guard let file = pendingAskFile else { return }
-        mainWindow?.open(path: file.path, name: file.name, mode: mode)
+        openTab(file, mode: mode, in: pendingWindow)
         pendingAskFile = nil
         showAsk = false
         closeDrawer()
@@ -364,7 +432,7 @@ final class SessionViewModel: ObservableObject {
     /// read-only preview or chunked editing after the warning alert.
     func openOverLimit(mode: OpenFileTab.Mode) {
         guard let file = pendingOverLimitFile else { return }
-        mainWindow?.open(path: file.path, name: file.name, mode: mode)
+        openTab(file, mode: mode, in: pendingWindow)
         pendingOverLimitFile = nil
         showOverLimitAlert = false
         closeDrawer()
@@ -383,15 +451,45 @@ final class SessionViewModel: ObservableObject {
         )
         switch FileOpenKind.classify(extension: file.fileExtension) {
         case .editor:
-            mainWindow?.open(path: file.path, name: file.name, mode: .editor)
+            openTab(file, mode: .editor, in: mainWindow?.lastActivatedWindow ?? 1)
             showSearch = false
         case .preview:
-            mainWindow?.open(path: file.path, name: file.name, mode: .preview)
+            openTab(file, mode: .preview, in: mainWindow?.lastActivatedWindow ?? 1)
             showSearch = false
         case .ask:
             pendingAskFile = file
             showAsk = true
             showSearch = false
+        }
+    }
+
+    private func openTab(_ file: RemoteFile, mode: OpenFileTab.Mode, in window: Int) {
+        mainWindow?.open(path: file.path, name: file.name, mode: mode, in: window)
+        RecentFilesStore.add(hostId: hostId, path: file.path, name: file.name)
+    }
+
+    /// 建立新檔案（歡迎頁「新增檔案」）：在工作根目錄建立並以編輯器打開。
+    func createNewFile() {
+        let name = newFileName.trimmingCharacters(in: .whitespaces)
+        guard FileTreeViewModel.isValidNewName(name),
+              let root = workspaceRoot, let sftp = service?.sftp else {
+            newFileError = "檔名不合法，請換一個名稱再試。"
+            showNewFile = true
+            return
+        }
+        newFileError = nil
+        newFileName = ""
+        let path = root == "/" ? "/\(name)" : root + "/\(name)"
+        Task {
+            do {
+                try await sftp.createFile(path: path)
+                fileTree?.loadRoot()
+                openTab(RemoteFile(path: path, name: name, isDirectory: false, size: 0, mtime: nil, permissions: ""),
+                        mode: .editor, in: mainWindow?.lastActivatedWindow ?? 1)
+            } catch {
+                newFileError = "建立失敗，請確認連線後再試一次。"
+                showNewFile = true
+            }
         }
     }
 

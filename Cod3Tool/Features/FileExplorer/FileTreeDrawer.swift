@@ -29,6 +29,12 @@ struct FileTreeDrawer: View {
     @State private var creating: CreateTarget?
     @State private var renameTarget: RemoteFile?
     @State private var deleteTarget: RemoteFile?
+    private struct MoveCopyTarget: Identifiable {
+        let id = UUID()
+        let file: RemoteFile
+        let isCopy: Bool
+    }
+    @State private var moveCopyTarget: MoveCopyTarget?
     @State private var actionError: String?
 
     var body: some View {
@@ -98,6 +104,23 @@ struct FileTreeDrawer: View {
             }
             Button("取消", role: .cancel) { deleteTarget = nil }
         }
+        .sheet(item: $moveCopyTarget) { target in
+            DestinationPickerSheet(vm: vm, file: target.file, isCopy: target.isCopy) { dest in
+                moveCopyTarget = nil
+                Task {
+                    do {
+                        if target.isCopy {
+                            try await vm.copy(target.file, toDirectory: dest)
+                        } else {
+                            try await vm.move(target.file, toDirectory: dest)
+                        }
+                    } catch {
+                        actionError = (error as? LocalizedError)?.errorDescription
+                            ?? FileTreeViewModel.chineseError(error)
+                    }
+                }
+            }
+        }
         .alert("操作失敗", isPresented: Binding(
             get: { actionError != nil },
             set: { if !$0 { actionError = nil } }
@@ -147,9 +170,17 @@ struct FileTreeDrawer: View {
             ProgressView("載入中…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if vm.rows.isEmpty {
-            Text("（空的資料夾）")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 10) {
+                Image(systemName: "folder")
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                Text("這個資料夾是空的")
+                    .foregroundStyle(.secondary)
+                Text("長按上方資料夾名稱可以新增檔案")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -250,6 +281,8 @@ struct FileTreeDrawer: View {
                 Divider()
             }
             Button("重新命名") { renameTarget = file }
+            Button("移動到…") { moveCopyTarget = MoveCopyTarget(file: file, isCopy: false) }
+            Button("複製到…") { moveCopyTarget = MoveCopyTarget(file: file, isCopy: true) }
             Button("刪除", role: .destructive) { deleteTarget = file }
         }
     }
@@ -271,6 +304,82 @@ struct FileTreeDrawer: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+    }
+}
+
+/// Move/copy destination picker (Phase 8): navigate folders from the
+/// workspace root (never above it), confirm into the current folder.
+private struct DestinationPickerSheet: View {
+    @ObservedObject var vm: FileTreeViewModel
+    let file: RemoteFile
+    let isCopy: Bool
+    var onPick: (String) -> Void
+
+    @State private var current: String = ""
+    @State private var folders: [RemoteFile] = []
+    @State private var loading = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if loading {
+                    HStack { ProgressView(); Text("載入中…") }
+                }
+                ForEach(folders) { folder in
+                    Button {
+                        current = folder.path
+                        load()
+                    } label: {
+                        Label(folder.name, systemImage: "folder")
+                    }
+                }
+                if !loading && folders.isEmpty {
+                    Text("這個資料夾裡沒有子資料夾")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle(isCopy ? "複製到" : "移動到")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isCopy ? "複製到這裡" : "移動到這裡") { onPick(current) }
+                }
+                if current != vm.rootPath {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("上一層") {
+                            current = FileTreeViewModel.parentPath(of: current)
+                            load()
+                        }
+                    }
+                }
+            }
+            .safeAreaInset(edge: .top) {
+                Text(current)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.vertical, 6)
+                    .background(.bar)
+            }
+            .onAppear {
+                if current.isEmpty { current = vm.rootPath }
+                load()
+            }
+        }
+    }
+
+    private func load() {
+        loading = true
+        Task {
+            folders = (try? await vm.directories(in: current)) ?? []
+            loading = false
+        }
     }
 }
 
