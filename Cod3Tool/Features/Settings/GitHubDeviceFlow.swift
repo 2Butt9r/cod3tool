@@ -33,7 +33,7 @@ final class GitHubDeviceFlow: ObservableObject {
         Self.loadString(account, keychain: keychain)
     }
 
-    private static func loadString(_ account: String, keychain: KeychainStore) -> String? {
+    nonisolated private static func loadString(_ account: String, keychain: KeychainStore) -> String? {
         guard let data = try? keychain.read(service: service, account: account) else { return nil }
         return String(data: data, encoding: .utf8)
     }
@@ -56,7 +56,7 @@ final class GitHubDeviceFlow: ObservableObject {
     }
 
     /// Token for API callers outside the settings screen (Actions).
-    static func storedToken() -> String? {
+    nonisolated static func storedToken() -> String? {
         guard GitHubAuthConfig.isConfigured else { return nil }
         let value = loadString(tokenAccount, keychain: KeychainStore())
         return (value?.isEmpty == false) ? value : nil
