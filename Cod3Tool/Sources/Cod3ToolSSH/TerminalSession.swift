@@ -173,6 +173,13 @@ public final class TerminalSession: @unchecked Sendable {
                 inboundChildChannelInitializer: nil
             )
             let channel = EmbeddedChannel(handler: ssh)
+            // EmbeddedChannel is not active until connect() is called;
+            // this flips isActive and fires channelActive so the SSH
+            // handler sends its version string and starts the handshake.
+            channel.connect(
+                to: try SocketAddress(ipAddress: "127.0.0.1", port: 22),
+                promise: nil
+            )
             channel.closeFuture.whenComplete { [weak self] _ in
                 guard let self else { return }
                 self.stateLock.lock()
