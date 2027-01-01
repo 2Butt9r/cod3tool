@@ -36,6 +36,14 @@ public actor SignalingClient {
         self.session = session
     }
 
+    /// Pin the signaling server certificate to the fingerprint from the
+    /// pairing QR code (DECISIONS section 19). Nil pin = system default
+    /// validation.
+    public init(url: URL, certPin: String?) {
+        self.url = url
+        self.session = makePinnedSession(pin: certPin)
+    }
+
     /// Set the event handler (actor-isolated assignment for callers).
     public func setOnEvent(_ handler: (@Sendable (SignalingEvent) -> Void)?) {
         onEvent = handler
@@ -165,7 +173,7 @@ public actor SignalingClient {
             case .resourceUnavailable:
                 return "伺服器暫時無法連線，請稍後重試"
             case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid:
-                return "安全連線失敗，請檢查網路或稍後重試"
+                return "安全連線失敗：伺服器憑證與配對時記下的不一致，請在電腦端重新顯示 QR 碼並重新掃描配對"
             default:
                 return "連線失敗（錯誤碼 \(urlError.code.rawValue)），請檢查網路後重試"
             }

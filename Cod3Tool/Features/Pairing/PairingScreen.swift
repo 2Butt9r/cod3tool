@@ -205,6 +205,11 @@ struct PairingScreen: View {
             return
         }
         code = info.code
+        // QR 指紋 pinning（DECISIONS §19）：先記下憑證指紋，這次配對
+        // 連線就只認這張憑證。
+        if let fp = info.certFingerprint {
+            CertPinStore().save(fp)
+        }
         startPairing()
     }
 
@@ -214,7 +219,8 @@ struct PairingScreen: View {
         Task { @MainActor in
             let manager = ConnectionManager(
                 signalingURL: Cod3ToolEndpoint.signalingURL,
-                phoneId: phoneId
+                phoneId: phoneId,
+                certPin: CertPinStore().pin
             )
             let result = await manager.pair(code: code)
             if result.ok {

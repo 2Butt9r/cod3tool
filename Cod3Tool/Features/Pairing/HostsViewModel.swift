@@ -122,7 +122,7 @@ final class HostsViewModel: ObservableObject {
 
     private func openSignaling(isRetry: Bool) {
         connection = isRetry ? .reconnecting : .connecting
-        let client = SignalingClient(url: Cod3ToolEndpoint.signalingURL)
+        let client = SignalingClient(url: Cod3ToolEndpoint.signalingURL, certPin: CertPinStore().pin)
         signaling = client
         Task {
             await client.setOnEvent { [weak self] event in
@@ -277,7 +277,7 @@ final class HostsViewModel: ObservableObject {
         } else {
             connectingHostId = hostId
         }
-        let client = RelayClient(url: Cod3ToolEndpoint.relayURL(token: token))
+        let client = RelayClient(url: Cod3ToolEndpoint.relayURL(token: token), certPin: CertPinStore().pin)
         relay = client
         Task {
             await client.setOnEvent { [weak self] event in

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using Cod3ToolAgent.App;
 
 namespace Cod3ToolAgent.Tests;
@@ -41,6 +42,8 @@ internal static class Program
         Run("Search size cap: 1 MB searched, over 1 MB skipped", TestSizeLimitJudgment);
         Run("cod3git arg decoding round-trips spaces and quotes", TestGitArgDecode);
         Run("cod3git allowlist rejects dangerous git options", TestGitAllowlist);
+        Run("cod3fetch request decoding + URL allowlist", TestFetchDecodeAndAllowlist);
+        Run("cod3fetch error descriptions are Chinese and specific", TestFetchErrorDescriptions);
 
         Console.WriteLine("--------------------------------------------------------");
         Console.WriteLine($"{_passed} passed, {_failures.Count} failed");
@@ -450,6 +453,33 @@ internal static class Program
         Assert(!GitCommandService.IsAllowed(new[] { "push", "--receive-pack=evil" }),
             "receive-pack rejected");
         Assert(!GitCommandService.IsAllowed(Array.Empty<string>()), "empty rejected");
+    }
+
+    private static void TestFetchDecodeAndAllowlist()
+    {
+        string json = "{\"method\":\"GET\",\"url\":\"http://localhost:3000/a?b=1\"," +
+            "\"headers\":{\"Accept\":\"text/html\"}}";
+        string encoded = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(json))
+            .Replace('+', '-').Replace('/', '_').TrimEnd('=');
+        var request = FetchCommandService.DecodeRequest(encoded);
+        Assert(request.Method == "GET", "fetch method decode");
+        Assert(request.Url == "http://localhost:3000/a?b=1", "fetch url decode");
+        Assert(request.Headers["Accept"] == "text/html", "fetch header decode");
+        Assert(FetchCommandService.IsAllowedUrl("http://localhost:3000/"), "localhost allowed");
+        Assert(FetchCommandService.IsAllowedUrl("https://example.com/"), "https allowed");
+        Assert(!FetchCommandService.IsAllowedUrl("file:///C:/secret.txt"), "file rejected");
+        Assert(!FetchCommandService.IsAllowedUrl("ftp://example.com/"), "ftp rejected");
+        Assert(!FetchCommandService.IsAllowedUrl("not a url"), "garbage rejected");
+    }
+
+    private static void TestFetchErrorDescriptions()
+    {
+        string refused = FetchCommandService.DescribeError(
+            new Exception("Connection refused (localhost:3000)"), "http://localhost:3000/");
+        Assert(refused.Contains("沒有網站"), "refused mentions no site: " + refused);
+        string timeout = FetchCommandService.DescribeError(
+            new TaskCanceledException(), "http://localhost:5173/");
+        Assert(timeout.Contains("逾時"), "timeout mentioned: " + timeout);
     }
 
     /// <summary>Runs one OpenSSH client command against the local test server.</summary>

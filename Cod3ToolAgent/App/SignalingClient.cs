@@ -66,6 +66,15 @@ public sealed class SignalingClient : IAsyncDisposable
     public string HostPublicKey { get; set; } = string.Empty;
 
     /// <summary>
+    /// SHA-256 fingerprint (base64url, no padding) of the signaling
+    /// server certificate observed on the current/last connection.
+    /// The pairing QR code carries it as fp= so the phone pins exactly
+    /// this certificate (DECISIONS section 19). Null until a wss
+    /// connection has presented a certificate.
+    /// </summary>
+    public string? ServerCertFingerprint { get; private set; }
+
+    /// <summary>
     /// Creates the client. <paramref name="serverUrl"/> is the WebSocket base URL
     /// (e.g. "ws://127.0.0.1:18443"); the client appends "/ws" to it.
     /// </summary>
@@ -126,6 +135,21 @@ public sealed class SignalingClient : IAsyncDisposable
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _sessionCts.Token);
             var socket = new ClientWebSocket();
             socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
+            // Self-signed signaling certificate (DECISIONS section 19):
+            // record its fingerprint for the pairing QR code. The phone
+            // is the pinning side; the agent only reports what it saw.
+            socket.Options.RemoteCertificateValidationCallback =
+                (sender, certificate, chain, errors) =>
+                {
+                    if (certificate is not null)
+                    {
+                        byte[] hash = System.Security.Cryptography.SHA256.HashData(
+                            certificate.GetRawCertData());
+                        ServerCertFingerprint = Convert.ToBase64String(hash)
+                            .Replace('+', '-').Replace('/', '_').TrimEnd('=');
+                    }
+                    return true;
+                };
 
             string wsUrl = _serverUrl.TrimEnd('/') + "/ws";
             try

@@ -52,10 +52,15 @@ public enum Pairing {
         public let code: String
         /// The `host` (or legacy `relay`) query value, if present.
         public let host: String?
+        /// Signaling server certificate fingerprint (fp=, DECISIONS
+        /// section 19): the phone pins exactly this certificate.
+        /// Nil for old QR codes.
+        public let certFingerprint: String?
 
-        public init(code: String, host: String? = nil) {
+        public init(code: String, host: String? = nil, certFingerprint: String? = nil) {
             self.code = code
             self.host = host
+            self.certFingerprint = certFingerprint
         }
     }
 
@@ -63,14 +68,19 @@ public enum Pairing {
     ///
     /// Format (DECISIONS.md §17, agent `MainForm.cs`):
     /// `cod3tool://pair?code=<6位碼>&host=<signaling host>`
-    public static func qrPayload(code: String, host: String) -> String {
+    public static func qrPayload(code: String, host: String,
+                                 fingerprint: String? = nil) -> String {
         var comps = URLComponents()
         comps.scheme = "cod3tool"
         comps.host = "pair"
-        comps.queryItems = [
+        var items = [
             URLQueryItem(name: "code", value: code),
             URLQueryItem(name: "host", value: host)
         ]
+        if let fingerprint, !fingerprint.isEmpty {
+            items.append(URLQueryItem(name: "fp", value: fingerprint))
+        }
+        comps.queryItems = items
         return comps.url!.absoluteString
     }
 
@@ -86,16 +96,18 @@ public enum Pairing {
         else { return nil }
         var code: String?
         var host: String?
+        var fingerprint: String?
         for item in items {
             switch item.name {
             case "code": code = item.value
             case "host": host = item.value
             case "relay": if host == nil { host = item.value }  // legacy field
+            case "fp": fingerprint = item.value
             default: break
             }
         }
         guard let code, !code.isEmpty else { return nil }
-        return PairingInfo(code: code, host: host)
+        return PairingInfo(code: code, host: host, certFingerprint: fingerprint)
     }
 
     /// Returns `true` if `code` is a valid 6-digit pairing code.

@@ -92,6 +92,7 @@ struct WindowFilePicker: View {
     @ObservedObject var model: WindowFilePickerModel
     var onOpenTerminal: () -> Void
     var onOpenGit: () -> Void
+    var onOpenBrowser: () -> Void = {}
     var onSelectFile: (RemoteFile) -> Void
     var onExit: () -> Void
 
@@ -110,6 +111,8 @@ struct WindowFilePicker: View {
             Button("Terminal", action: onOpenTerminal)
                 .buttonStyle(.bordered)
             Button("Git", action: onOpenGit)
+                .buttonStyle(.bordered)
+            Button("瀏覽器", action: onOpenBrowser)
                 .buttonStyle(.bordered)
             Spacer()
             Button {

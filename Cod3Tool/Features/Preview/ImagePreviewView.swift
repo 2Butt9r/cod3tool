@@ -5,6 +5,7 @@
 
 import SwiftUI
 import UIKit
+import ImageIO
 
 struct ImagePreviewView: View {
     let data: Data
@@ -13,10 +14,10 @@ struct ImagePreviewView: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            if let image = UIImage(data: data) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
+            if let image = AnimatedImage.decode(data) {
+                // GIF 動畫播放（Butter 2027-01-02）：UIImageView 會播
+                // animatedImage 的幀，SwiftUI Image 只顯示第一幀。
+                AnimatedImageView(image: image)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color.black.opacity(0.9))
                 Button {
@@ -45,7 +46,7 @@ struct ImagePreviewView: View {
             }
         }
         .fullScreenCover(isPresented: $showFullscreen) {
-            if let image = UIImage(data: data) {
+            if let image = AnimatedImage.decode(data) {
                 FullscreenImageView(image: image) { showFullscreen = false }
             }
         }
@@ -132,6 +133,7 @@ struct ZoomableImageView: UIViewRepresentable {
 
         let imageView = UIImageView(image: image)
         imageView.contentMode = .scaleAspectFit
+        imageView.startAnimating() // GIF 全螢幕也要動
         imageView.frame = CGRect(origin: .zero, size: image.size)
         scrollView.addSubview(imageView)
         context.coordinator.scrollView = scrollView
@@ -242,6 +244,69 @@ struct ZoomableImageView: UIViewRepresentable {
         private func reportPercent() {
             guard let scrollView, fitScale > 0 else { return }
             onZoomPercent(Int((scrollView.zoomScale / fitScale * 100).rounded()))
+        }
+    }
+}
+
+/// Decodes an image, preserving GIF animation (Butter 2027-01-02).
+/// Multi-frame images become a `UIImage.animatedImage` with per-frame
+/// delays from the GIF properties; single-frame images decode normally.
+/// Frame count / total pixels are capped so a huge GIF cannot blow up
+/// memory — beyond the cap the first frame is shown.
+enum AnimatedImage {
+    static let maxFrames = 200
+    static let maxTotalPixels = 64_000_000
+
+    static func decode(_ data: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return UIImage(data: data)
+        }
+        let count = CGImageSourceGetCount(source)
+        guard count > 1 else { return UIImage(data: data) }
+        var frames: [UIImage] = []
+        var totalDuration: TimeInterval = 0
+        var totalPixels = 0
+        for index in 0..<min(count, maxFrames) {
+            guard let cgImage = CGImageSourceCreateImageAtIndex(source, index, nil) else {
+                continue
+            }
+            totalPixels += cgImage.width * cgImage.height
+            if totalPixels > maxTotalPixels { break }
+            frames.append(UIImage(cgImage: cgImage))
+            totalDuration += frameDelay(source: source, index: index)
+        }
+        guard frames.count > 1 else { return UIImage(data: data) }
+        return UIImage.animatedImage(with: frames, duration: max(totalDuration, 0.1))
+    }
+
+    private static func frameDelay(source: CGImageSource, index: Int) -> TimeInterval {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil)
+                as? [CFString: Any],
+              let gif = props[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+        else { return 0.1 }
+        let unclamped = gif[kCGImagePropertyGIFUnclampedDelayTime] as? Double
+        let clamped = gif[kCGImagePropertyGIFDelayTime] as? Double
+        let delay = unclamped ?? clamped ?? 0.1
+        return delay < 0.02 ? 0.1 : delay
+    }
+}
+
+/// UIImageView wrapper so animated (GIF) images actually play.
+struct AnimatedImageView: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> UIImageView {
+        let view = UIImageView(image: image)
+        view.contentMode = .scaleAspectFit
+        view.backgroundColor = .black
+        view.startAnimating()
+        return view
+    }
+
+    func updateUIView(_ view: UIImageView, context: Context) {
+        if view.image !== image {
+            view.image = image
+            view.startAnimating()
         }
     }
 }

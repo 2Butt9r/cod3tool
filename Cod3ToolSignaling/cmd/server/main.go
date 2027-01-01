@@ -10,6 +10,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
 	"flag"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"cod3tool/signaling/internal/certpin"
 	"cod3tool/signaling/internal/limit"
 	"cod3tool/signaling/internal/protocol"
 	"cod3tool/signaling/internal/store"
@@ -720,8 +722,12 @@ func (h *Hub) handleRelay(w http.ResponseWriter, r *http.Request) {
 
 func main() {
 	port := flag.String("port", "18443", "listen port")
-	certFile := flag.String("cert", "", "TLS certificate file (empty = no TLS)")
-	keyFile := flag.String("key", "", "TLS key file (empty = no TLS)")
+	certFile := flag.String("cert", "", "TLS certificate file (empty = self-signed, see -self-signed)")
+	keyFile := flag.String("key", "", "TLS key file (empty = self-signed, see -self-signed)")
+	selfSigned := flag.Bool("self-signed", true,
+		"generate/load a self-signed cert in the data dir when -cert/-key are empty; "+
+			"the phone pins its fingerprint from the pairing QR code (DECISIONS section 19). "+
+			"Set false only for local plaintext testing")
 	dataDir := flag.String("data", "data", "data directory for devices.json")
 	flag.Parse()
 
@@ -781,6 +787,19 @@ func main() {
 	if *certFile != "" && *keyFile != "" {
 		log.Printf("listening on :%s (TLS)", *port)
 		if err := srv.ServeTLS(ln, *certFile, *keyFile); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("serve: %v", err)
+		}
+	} else if *selfSigned {
+		cert, fingerprint, err := certpin.LoadOrGenerate(*dataDir)
+		if err != nil {
+			log.Fatalf("self-signed cert: %v", err)
+		}
+		srv.TLSConfig = &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			MinVersion:   tls.VersionTLS12,
+		}
+		log.Printf("listening on :%s (TLS self-signed, cert fingerprint fp=%s)", *port, fingerprint)
+		if err := srv.ServeTLS(ln, "", ""); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("serve: %v", err)
 		}
 	} else {

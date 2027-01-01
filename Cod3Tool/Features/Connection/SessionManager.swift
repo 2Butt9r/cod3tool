@@ -68,7 +68,7 @@ final class SessionManager {
         if connectionState == .disconnected {
             connectionState = .connecting
         }
-        let client = SignalingClient(url: Cod3ToolEndpoint.signalingURL)
+        let client = SignalingClient(url: Cod3ToolEndpoint.signalingURL, certPin: CertPinStore().pin)
         signaling = client
         Task {
             await client.setOnEvent { [weak self] event in
@@ -110,7 +110,7 @@ final class SessionManager {
             return
         }
         connectingHostId = host.id
-        let client = RelayClient(url: Cod3ToolEndpoint.relayURL(token: token))
+        let client = RelayClient(url: Cod3ToolEndpoint.relayURL(token: token), certPin: CertPinStore().pin)
         relay = client
         Task {
             await client.setOnEvent { [weak self] event in

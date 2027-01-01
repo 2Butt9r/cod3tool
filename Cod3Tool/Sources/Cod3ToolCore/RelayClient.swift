@@ -32,6 +32,13 @@ public actor RelayClient {
         self.session = session
     }
 
+    /// Pin the relay server certificate (same server/fingerprint as
+    /// signaling, DECISIONS section 19).
+    public init(url: URL, certPin: String?) {
+        self.url = url
+        self.session = makePinnedSession(pin: certPin)
+    }
+
     /// Set the event handler (actor-isolated assignment for callers).
     public func setOnEvent(_ handler: (@Sendable (RelayEvent) -> Void)?) {
         onEvent = handler

@@ -11,7 +11,7 @@ import SwiftUI
 /// same file opened the same way is not duplicated (rules.md §4.3).
 /// Terminal / Git tabs get unique ids (each Terminal tab is its own session).
 struct OpenFileTab: Identifiable, Equatable {
-    enum Mode: Equatable { case editor, preview, terminal, git }
+    enum Mode: Equatable { case editor, preview, terminal, git, browser }
     let id: String
     let path: String
     let name: String
@@ -42,6 +42,7 @@ struct OpenFileTab: Identifiable, Equatable {
         case .preview: return "p"
         case .terminal: return "t"
         case .git: return "g"
+        case .browser: return "b"
         }
     }
 }
@@ -151,8 +152,28 @@ final class SessionMainWindowModel: ObservableObject {
         lastActivatedWindow = window
     }
 
+    /// One browser model per Browser tab (Butter 2027-01-02), keyed by
+    /// tab id so page/address state survives tab switches. Traffic is
+    /// fetched by the paired computer (localhost works).
+    private var browserModels: [String: BrowserTabModel] = [:]
+    func browserModel(for tabID: String) -> BrowserTabModel? {
+        if let existing = browserModels[tabID] { return existing }
+        guard let sshService else { return nil }
+        let model = BrowserTabModel(service: BrowserFetchService(service: sshService))
+        browserModels[tabID] = model
+        return model
+    }
+
+    func openBrowser(in window: Int = 1) {
+        let tab = OpenFileTab(id: "b:\(UUID().uuidString)", path: "", name: "瀏覽器", mode: .browser, originWindow: window)
+        tabs.append(tab)
+        activeIDs[window] = tab.id
+        lastActivatedWindow = window
+    }
+
     func close(_ id: String) {
         gitViewModels.removeValue(forKey: id)
+        browserModels.removeValue(forKey: id)
         if let session = terminalSessions.removeValue(forKey: id) {
             Task { await session.disconnect() }
         }
@@ -278,6 +299,10 @@ struct SessionMainWindow: View {
                     },
                     onOpenGit: {
                         model.openGit(in: windowIndex)
+                        model.setPickerOpen(false, in: windowIndex)
+                    },
+                    onOpenBrowser: {
+                        model.openBrowser(in: windowIndex)
                         model.setPickerOpen(false, in: windowIndex)
                     },
                     onSelectFile: { file in
@@ -478,6 +503,7 @@ struct SessionMainWindow: View {
         case .preview: return "eye"
         case .terminal: return "terminal"
         case .git: return "arrow.triangle.branch"
+        case .browser: return "globe"
         }
     }
 
@@ -495,6 +521,12 @@ struct SessionMainWindow: View {
                     GitTabContent(model: gitModel)
                 } else {
                     placeholder(icon: "arrow.triangle.branch", title: "Git", note: "連線尚未就緒，無法使用 Git")
+                }
+            case .browser:
+                if let browserModel = model.browserModel(for: tab.id) {
+                    BrowserTabContent(model: browserModel)
+                } else {
+                    placeholder(icon: "globe", title: "瀏覽器", note: "連線尚未就緒，無法使用瀏覽器")
                 }
             default:
                 fileContent(tab)
@@ -541,7 +573,7 @@ struct SessionMainWindow: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            Text("開啟檔案、新增檔案，或直接開 Terminal / Git")
+            Text("開啟檔案、新增檔案，或直接開 Terminal / Git / 瀏覽器")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             VStack(spacing: 10) {
@@ -571,6 +603,13 @@ struct SessionMainWindow: View {
                     model.openGit(in: windowIndex)
                 } label: {
                     Label("Git", systemImage: "arrow.triangle.branch")
+                        .frame(maxWidth: 260)
+                }
+                .buttonStyle(.bordered)
+                Button {
+                    model.openBrowser(in: windowIndex)
+                } label: {
+                    Label("瀏覽器", systemImage: "globe")
                         .frame(maxWidth: 260)
                 }
                 .buttonStyle(.bordered)

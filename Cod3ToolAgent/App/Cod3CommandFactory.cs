@@ -46,6 +46,13 @@ namespace Cod3ToolAgent.App
                 string encoded = trimmed.Substring(GitCommandService.CommandName.Length).Trim();
                 return new Cod3GitCommand(encoded);
             }
+            if (trimmed.StartsWith(FetchCommandService.CommandName, StringComparison.Ordinal))
+            {
+                // Browser tab: base64url JSON request, fetched from the
+                // computer so localhost dev sites work (DECISIONS 27).
+                string encoded = trimmed.Substring(FetchCommandService.CommandName.Length).Trim();
+                return new Cod3FetchCommand(encoded);
+            }
             return _fallback.createCommand(channel, command);
         }
     }
@@ -182,6 +189,89 @@ namespace Cod3ToolAgent.App
         {
             private readonly OutputStream _out;
             public OutputStreamAdapter(OutputStream output) { _out = output; }
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => throw new NotSupportedException();
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+            public override void Flush() { _out.flush(); }
+            public override int Read(byte[] buffer, int offset, int count)
+                => throw new NotSupportedException();
+            public override long Seek(long offset, System.IO.SeekOrigin origin)
+                => throw new NotSupportedException();
+            public override void SetLength(long value)
+                => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                if (offset == 0 && count == buffer.Length)
+                {
+                    _out.write(buffer, 0, count);
+                }
+                else
+                {
+                    var slice = new byte[count];
+                    Array.Copy(buffer, offset, slice, 0, count);
+                    _out.write(slice, 0, count);
+                }
+            }
+        }
+    }
+    /// <summary>
+    /// MINA Command that fetches one HTTP request from the computer via
+    /// <see cref="FetchCommandService"/> on a background thread.
+    /// </summary>
+    internal class Cod3FetchCommand : Command
+    {
+        private readonly string _encoded;
+        private OutputStream? _output;
+        private OutputStream? _error;
+        private ExitCallback? _exitCallback;
+
+        public Cod3FetchCommand(string encoded)
+        {
+            _encoded = encoded;
+        }
+
+        public void setOutputStream(OutputStream output) { _output = output; }
+        public void setInputStream(InputStream input) { /* not used */ }
+        public void setErrorStream(OutputStream error) { _error = error; }
+        public void setExitCallback(ExitCallback exitCallback) { _exitCallback = exitCallback; }
+
+        public void start(ChannelSession channel, SshEnv env)
+        {
+            var worker = new Thread(() =>
+            {
+                int code = 1;
+                try
+                {
+                    if (_output is null || _error is null)
+                        throw new InvalidOperationException("no output stream");
+                    code = FetchCommandService.Run(
+                        _encoded,
+                        new FetchOutputAdapter(_output),
+                        new FetchOutputAdapter(_error));
+                }
+                catch (Exception)
+                {
+                    code = 1;
+                }
+                try { _exitCallback?.onExit(code); }
+                catch { /* channel already closed */ }
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        public void destroy(ChannelSession channel) { }
+
+        private sealed class FetchOutputAdapter : System.IO.Stream
+        {
+            private readonly OutputStream _out;
+            public FetchOutputAdapter(OutputStream output) { _out = output; }
             public override bool CanRead => false;
             public override bool CanSeek => false;
             public override bool CanWrite => true;

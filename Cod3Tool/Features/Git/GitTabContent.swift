@@ -5,8 +5,10 @@
 // one or taps 全選. Commit asks for confirmation with the message
 // and file list first — never one-tap commit everything.
 //
-// GitHub Actions needs the GitHub login Butter has not decided yet,
-// so that section shows guidance instead of an error or a fake login.
+// GitHub Actions (Butter 2027-01-02): device-flow login is configured;
+// the Actions section lists runs, triggers workflow_dispatch, shows
+// logs, and cancels runs via GitHubActionsService. Signed-out state
+// shows guidance to Settings instead of an error.
 
 import SwiftUI
 
@@ -22,7 +24,16 @@ final class GitViewModel: ObservableObject {
     @Published var errorMessage: String?
 
     private let service: GitService
+    private let actions = GitHubActionsService(
+        tokenProvider: { GitHubDeviceFlow.storedToken() })
     private var loadedOnce = false
+
+    // MARK: GitHub Actions state
+    @Published private(set) var actionRuns: [GitHubWorkflowRun] = []
+    @Published private(set) var workflows: [GitHubWorkflow] = []
+    @Published private(set) var actionsLoaded = false
+    @Published var actionLog: String?
+    var isGitHubSignedIn: Bool { GitHubDeviceFlow.storedToken() != nil }
 
     init(service: GitService) {
         self.service = service
@@ -106,6 +117,56 @@ final class GitViewModel: ObservableObject {
                 self.errorMessage = outcome.message
             }
             await self.reload()
+        }
+    }
+
+    func loadActions() {
+        guard isGitHubSignedIn else { actionsLoaded = true; return }
+        run {
+            guard let remote = try await self.service.remoteURL(),
+                  let target = GitHubActionsService.ownerRepo(fromRemoteURL: remote)
+            else { throw GitHubActionsError.notGitHubRepo }
+            self.actionRuns = try await self.actions.listRuns(
+                owner: target.owner, repo: target.repo)
+            self.workflows = (try? await self.actions.listWorkflows(
+                owner: target.owner, repo: target.repo)) ?? []
+            self.actionsLoaded = true
+        }
+    }
+
+    func dispatchWorkflow(_ workflow: GitHubWorkflow) {
+        run {
+            guard let remote = try await self.service.remoteURL(),
+                  let target = GitHubActionsService.ownerRepo(fromRemoteURL: remote)
+            else { throw GitHubActionsError.notGitHubRepo }
+            try await self.actions.dispatch(
+                owner: target.owner, repo: target.repo,
+                workflowID: workflow.id,
+                ref: self.status?.branch ?? "master")
+            self.notice = "已觸發 \(workflow.name)，稍等一下重新整理看 run"
+        }
+    }
+
+    func cancelRun(_ runItem: GitHubWorkflowRun) {
+        run {
+            guard let remote = try await self.service.remoteURL(),
+                  let target = GitHubActionsService.ownerRepo(fromRemoteURL: remote)
+            else { throw GitHubActionsError.notGitHubRepo }
+            try await self.actions.cancel(
+                owner: target.owner, repo: target.repo, runID: runItem.id)
+            self.notice = "已送出取消 run #\(runItem.id)"
+            self.actionRuns = try await self.actions.listRuns(
+                owner: target.owner, repo: target.repo)
+        }
+    }
+
+    func showLog(_ runItem: GitHubWorkflowRun) {
+        run {
+            guard let remote = try await self.service.remoteURL(),
+                  let target = GitHubActionsService.ownerRepo(fromRemoteURL: remote)
+            else { throw GitHubActionsError.notGitHubRepo }
+            self.actionLog = try await self.actions.log(
+                owner: target.owner, repo: target.repo, runID: runItem.id)
         }
     }
 
@@ -338,14 +399,117 @@ struct GitTabContent: View {
         }
     }
 
-    /// Actions needs GitHub login (device flow decided 2027-01-01,
-    /// Client ID pending): show guidance, not an error.
+    /// GitHub Actions: runs list / trigger / log / cancel when signed
+    /// in; guidance to Settings when signed out (not an error).
     private var actionsSection: some View {
         Section("GitHub Actions") {
-            Label("尚未登入 GitHub", systemImage: "person.crop.circle.badge.questionmark")
-            Text("登入後可以在這裡看 workflow runs 狀態與 log、觸發與取消 run。登入方式已決定用裝置碼，在「設定」裡登入 GitHub。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            if !model.isGitHubSignedIn {
+                Label("尚未登入 GitHub", systemImage: "person.crop.circle.badge.questionmark")
+                Text("在「設定」用裝置碼登入 GitHub 後，可以在這裡看 workflow runs 狀態與 log、觸發與取消 run。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    Button {
+                        model.loadActions()
+                    } label: {
+                        Label(model.actionsLoaded ? "重新整理 runs" : "載入 runs",
+                              systemImage: "arrow.clockwise")
+                    }
+                    .disabled(model.isBusy)
+                    Spacer()
+                    if !model.workflows.isEmpty {
+                        Menu {
+                            ForEach(model.workflows) { workflow in
+                                Button(workflow.name) {
+                                    model.dispatchWorkflow(workflow)
+                                }
+                            }
+                        } label: {
+                            Label("觸發 workflow", systemImage: "play.circle")
+                        }
+                        .disabled(model.isBusy)
+                    }
+                }
+                if model.actionsLoaded && model.actionRuns.isEmpty {
+                    Text("目前沒有 workflow runs").foregroundStyle(.secondary)
+                }
+                ForEach(model.actionRuns) { runItem in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Image(systemName: runIcon(runItem))
+                                .foregroundStyle(runColor(runItem))
+                            Text(runItem.name ?? "workflow")
+                                .lineLimit(1)
+                            Spacer()
+                            Text(runItem.statusLabel)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let branch = runItem.headBranch {
+                            Text(branch)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 16) {
+                            Button("看 log") { model.showLog(runItem) }
+                                .font(.footnote)
+                            if runItem.status == "in_progress" || runItem.status == "queued" {
+                                Button("取消 run", role: .destructive) {
+                                    model.cancelRun(runItem)
+                                }
+                                .font(.footnote)
+                            }
+                        }
+                        .disabled(model.isBusy)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { model.actionLog != nil },
+            set: { if !$0 { model.actionLog = nil } }
+        )) {
+            NavigationStack {
+                ScrollView {
+                    Text(model.actionLog ?? "")
+                        .font(.system(.caption, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                        .textSelection(.enabled)
+                }
+                .navigationTitle("Run log")
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("關閉") { model.actionLog = nil }
+                    }
+                }
+            }
+        }
+        .onAppear {
+            if model.isGitHubSignedIn && !model.actionsLoaded {
+                model.loadActions()
+            }
+        }
+    }
+
+    private func runIcon(_ runItem: GitHubWorkflowRun) -> String {
+        switch (runItem.status, runItem.conclusion) {
+        case ("completed", "success"): return "checkmark.circle.fill"
+        case ("completed", "failure"): return "xmark.circle.fill"
+        case ("completed", "cancelled"): return "minus.circle.fill"
+        case ("in_progress", _): return "arrow.triangle.2.circlepath.circle"
+        default: return "clock.circle"
+        }
+    }
+
+    private func runColor(_ runItem: GitHubWorkflowRun) -> Color {
+        switch (runItem.status, runItem.conclusion) {
+        case ("completed", "success"): return .green
+        case ("completed", "failure"): return .red
+        case ("in_progress", _): return .orange
+        default: return .secondary
         }
     }
 }

@@ -1,14 +1,14 @@
 // GitHubDeviceFlow.swift
-// GitHub 裝置碼登入骨架（Butter 2027-01-01 決定用 Device Flow）。
-// Client ID 待 Butter 註冊 OAuth App 後填入下方常數；未填時 UI 顯示引導、
-// 不報錯、不發明 Client ID。Device Flow 不需要 client secret。
+// GitHub 裝置碼登入（Butter 2027-01-01 決定用 Device Flow，
+// 2027-01-02 已註冊 OAuth App 並提供 Client ID）。
+// Client ID 是公開識別碼，可進 code；Device Flow 不需要 client secret。
 // Token 存 Keychain（沿用 PairingService 的 KeychainStore），登出刪除。
 
 import Foundation
 
 enum GitHubAuthConfig {
-    /// 待填：Butter 註冊 GitHub OAuth App 後提供的 Client ID。
-    static let clientID = ""
+    /// Butter 註冊的 OAuth App Client ID（公開識別碼，非 secret）。
+    static let clientID = "Ov23liqJN0TdUwH5a42h"
     static let scope = "repo workflow"
     static var isConfigured: Bool { !clientID.isEmpty }
 }
@@ -53,6 +53,13 @@ final class GitHubDeviceFlow: ObservableObject {
     var token: String? {
         guard GitHubAuthConfig.isConfigured else { return nil }
         return loadString(Self.tokenAccount)
+    }
+
+    /// Token for API callers outside the settings screen (Actions).
+    static func storedToken() -> String? {
+        guard GitHubAuthConfig.isConfigured else { return nil }
+        let value = loadString(tokenAccount, keychain: KeychainStore())
+        return (value?.isEmpty == false) ? value : nil
     }
 
     /// 開始裝置碼流程：取得 user_code 後輪詢 token（interval 依 GitHub 回應）。

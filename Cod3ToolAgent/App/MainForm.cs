@@ -376,6 +376,8 @@ public class MainForm : Form
             _lastSignalingError = null;
             _signalingStatusLabel.Text = "信令：已連線";
             _signalingStatusLabel.ForeColor = Color.Green;
+            // 連上後才知道伺服器憑證指紋，QR 要重畫帶 fp=（§19）。
+            UpdateCodeAndQr();
             BroadcastCurrentCode();
         });
     }
@@ -493,7 +495,10 @@ public class MainForm : Form
         if (_currentCode is null) return;
         _codeLabel.Text = _currentCode;
 
-        string payload = $"cod3tool://pair?code={_currentCode}&host={_pairing.HostPublicKey}";
+        string payload = $"cod3tool://pair?code={_currentCode}&host={Uri.EscapeDataString(_pairing.HostPublicKey)}";
+        // QR 指紋 pinning（DECISIONS §19）：手機只認這張憑證。
+        if (!string.IsNullOrEmpty(_signaling.ServerCertFingerprint))
+            payload += $"&fp={_signaling.ServerCertFingerprint}";
         try
         {
             using var generator = new QRCodeGenerator();

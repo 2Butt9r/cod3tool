@@ -228,6 +228,14 @@ public final class GitService: @unchecked Sendable {
         return Self.parseStatus(result.stdout)
     }
 
+    /// origin remote URL (for GitHub Actions owner/repo parsing).
+    public func remoteURL() async throws -> String? {
+        let result = try await run(["remote", "get-url", "origin"])
+        guard result.exitCode == 0 else { return nil }
+        let url = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        return url.isEmpty ? nil : url
+    }
+
     public func branches() async throws -> [GitBranch] {
         let result = try await run([
             "for-each-ref", "--format=%(HEAD)%09%(refname:short)", "refs/heads",

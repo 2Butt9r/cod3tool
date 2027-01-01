@@ -31,18 +31,20 @@ public struct PairingResult: Sendable {
 public actor ConnectionManager {
     private let signalingURL: URL
     private let phoneId: String
+    private let certPin: String?
     private var signaling: SignalingClient?
     private var pairingContinuation: CheckedContinuation<WireMessage.Payload?, Never>?
     private var pairingFailed = false
 
-    public init(signalingURL: URL, phoneId: String) {
+    public init(signalingURL: URL, phoneId: String, certPin: String? = nil) {
         self.signalingURL = signalingURL
         self.phoneId = phoneId
+        self.certPin = certPin
     }
 
     /// Attempt to pair with the given 6-digit code.
     public func pair(code: String, timeout: TimeInterval = 15) async -> PairingResult {
-        let client = SignalingClient(url: signalingURL)
+        let client = SignalingClient(url: signalingURL, certPin: certPin)
         self.signaling = client
         pairingFailed = false
 
