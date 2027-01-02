@@ -88,11 +88,16 @@ final class Phase8Tests: XCTestCase {
         XCTAssertEqual(SessionViewModel.parentPath(of: "a.txt"), "/")
     }
 
-    func testGitHubDeviceFlowUnconfiguredIsGuidanceNotError() {
-        // Client ID not yet provided by Butter: must not invent one.
-        XCTAssertFalse(GitHubAuthConfig.isConfigured)
+    func testGitHubDeviceFlowConfiguredStartsIdle() {
+        // Butter registered the OAuth App 2027-01-02 and provided the
+        // Client ID; signed-out state is idle (guidance to sign in).
+        XCTAssertTrue(GitHubAuthConfig.isConfigured)
         let flow = GitHubDeviceFlow()
-        XCTAssertEqual(flow.state, .notConfigured)
-        XCTAssertNil(flow.token)
+        if case .signedIn = flow.state {
+            // A stored token from a previous run is also valid.
+        } else {
+            XCTAssertEqual(flow.state, .idle)
+            XCTAssertNil(flow.token)
+        }
     }
 }

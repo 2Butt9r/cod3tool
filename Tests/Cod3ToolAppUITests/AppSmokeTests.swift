@@ -25,7 +25,7 @@ final class AppSmokeTests: XCTestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 10))
         add.tap()
         XCTAssertTrue(app.navigationBars["新增電腦"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["掃描電腦端顯示的 QR 碼，或手動輸入 6 位配對碼。"].exists)
+        XCTAssertTrue(app.staticTexts["掃描電腦端顯示的 QR 碼，或手動輸入 6 位配對碼。"].waitForExistence(timeout: 10))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["我的電腦"].waitForExistence(timeout: 10))
     }
