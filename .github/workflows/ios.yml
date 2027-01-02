@@ -20,7 +20,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          # Official release zip instead of Homebrew: brew on the Intel
+          # runner builds from source and a PathKit clone failure broke
+          # build-ipa on 2027-01-02 while tests were green.
+          URL=$(curl -fsSL https://api.github.com/repos/yonaskolb/XcodeGen/releases/latest | grep -oE 'https://[^"]+/xcodegen\.zip' | head -1)
+          echo "XcodeGen: $URL"
+          curl -fsSL -o /tmp/xcodegen.zip "$URL"
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen-dist
+          sudo cp -R /tmp/xcodegen-dist/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+          sudo mkdir -p /usr/local/share/xcodegen
+          sudo cp -R /tmp/xcodegen-dist/xcodegen/share/xcodegen/. /usr/local/share/xcodegen/
+          xcodegen --version
       - name: Generate project
         working-directory: Cod3Tool
         run: xcodegen generate
@@ -36,7 +47,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          # Official release zip instead of Homebrew: brew on the Intel
+          # runner builds from source and a PathKit clone failure broke
+          # build-ipa on 2027-01-02 while tests were green.
+          URL=$(curl -fsSL https://api.github.com/repos/yonaskolb/XcodeGen/releases/latest | grep -oE 'https://[^"]+/xcodegen\.zip' | head -1)
+          echo "XcodeGen: $URL"
+          curl -fsSL -o /tmp/xcodegen.zip "$URL"
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen-dist
+          sudo cp -R /tmp/xcodegen-dist/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+          sudo mkdir -p /usr/local/share/xcodegen
+          sudo cp -R /tmp/xcodegen-dist/xcodegen/share/xcodegen/. /usr/local/share/xcodegen/
+          xcodegen --version
       - name: Generate project
         working-directory: Cod3Tool
         run: xcodegen generate
